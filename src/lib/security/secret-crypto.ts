@@ -14,6 +14,30 @@ function getKey(): Buffer {
   return crypto.createHash("sha256").update(`aegis-secret-encryption-v1:${raw}`).digest();
 }
 
+function getLegacyKey(): Buffer {
+  const raw =
+    process.env.ENCRYPTION_KEY ||
+    process.env.SESSION_SECRET ||
+    (process.env.NODE_ENV === "production"
+      ? (() => {
+          throw new Error("ENCRYPTION_KEY or SESSION_SECRET must be set in production.");
+        })()
+      : "dev-only-insecure-session-secret-do-not-use-in-prod");
+  return crypto.createHash("sha256").update(raw).digest();
+}
+
+function decryptWithKey(rest: string, key: Buffer): string {
+  const parts = rest.split(".");
+  if (parts.length !== 3) return "";
+  const [ivB64, tagB64, dataB64] = parts;
+  const iv = Buffer.from(ivB64, "base64url");
+  const tag = Buffer.from(tagB64, "base64url");
+  const data = Buffer.from(dataB64, "base64url");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
+}
+
 export function encryptSecret(plaintext: string): string {
   const trimmed = plaintext.trim();
   if (!trimmed) return "";
@@ -31,13 +55,13 @@ export function decryptSecret(stored: string | null | undefined): string {
     return stored;
   }
   const rest = stored.slice(PREFIX.length);
-  const parts = rest.split(".");
-  if (parts.length !== 3) return "";
-  const [ivB64, tagB64, dataB64] = parts;
-  const iv = Buffer.from(ivB64, "base64url");
-  const tag = Buffer.from(tagB64, "base64url");
-  const data = Buffer.from(dataB64, "base64url");
-  const decipher = crypto.createDecipheriv("aes-256-gcm", getKey(), iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
+  try {
+    return decryptWithKey(rest, getKey());
+  } catch {
+    try {
+      return decryptWithKey(rest, getLegacyKey());
+    } catch {
+      return "";
+    }
+  }
 }

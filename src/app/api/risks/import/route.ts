@@ -30,7 +30,16 @@ export async function POST(request: Request) {
   const [assets, users, existingRisks] = await Promise.all([
     prisma.aIAsset.findMany({ select: { id: true, assetCode: true, ownerId: true, overseerId: true, businessUnitId: true } }),
     prisma.user.findMany({ select: { id: true, email: true } }),
-    prisma.risk.findMany({ select: { riskCode: true, status: true, residualLikelihood: true, residualImpact: true } }),
+    prisma.risk.findMany({
+      select: {
+        riskCode: true,
+        assetId: true,
+        status: true,
+        residualLikelihood: true,
+        residualImpact: true,
+        asset: { select: { ownerId: true, overseerId: true, businessUnitId: true } },
+      },
+    }),
   ]);
   const assetByCode = new Map(assets.map((a) => [a.assetCode.toUpperCase(), a]));
   const userByEmail = new Map(users.map((u) => [u.email.toLowerCase(), u.id]));
@@ -84,17 +93,34 @@ export async function POST(request: Request) {
     const resL = Math.max(1, Math.min(5, Number(r.residualLikelihood) || 2));
     const resI = Math.max(1, Math.min(5, Number(r.residualImpact) || 2));
     const existingRisk = existingRiskByCode.get(riskCode);
-    if (existingRisk && !hasPermission(auth.session.role, "aaef:signoff")) {
-      if (
-        (status === "CLOSED" && existingRisk.status !== "CLOSED") ||
-        resL < existingRisk.residualLikelihood ||
-        resI < existingRisk.residualImpact
-      ) {
+    if (existingRisk) {
+      if (!canAccessAssetForWrite(auth.session, existingRisk.asset)) {
         errors.push({
           row: rowNum,
-          message: `Forbidden: Governance Office or Admin approval is required to close or reduce existing risk "${riskCode}".`,
+          message: `Forbidden: risk "${riskCode}" belongs to another owner or business unit.`,
         });
         return;
+      }
+      if (existingRisk.assetId !== assetId && auth.session.role === "ASSET_OWNER") {
+        errors.push({
+          row: rowNum,
+          message: `Forbidden: cannot reassign risk "${riskCode}" to a different asset via CSV import.`,
+        });
+        return;
+      }
+      if (!hasPermission(auth.session.role, "aaef:signoff")) {
+        if (
+          (status === "CLOSED" && existingRisk.status !== "CLOSED") ||
+          (treatment === "ACCEPT") ||
+          resL < existingRisk.residualLikelihood ||
+          resI < existingRisk.residualImpact
+        ) {
+          errors.push({
+            row: rowNum,
+            message: `Forbidden: Governance Office or Admin approval is required to close, accept, or reduce existing risk "${riskCode}".`,
+          });
+          return;
+        }
       }
     }
 

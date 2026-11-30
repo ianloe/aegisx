@@ -34,7 +34,7 @@ export async function GET() {
 
 const createKeySchema = z.object({
   name: z.string().trim().min(2).max(80),
-  allowedAssetCodes: z.array(z.string().trim().min(1)).min(1),
+  allowedAssetCodes: z.array(z.string().trim().min(1)).min(1).default(["*"]),
   expiresInDays: z.number().int().min(1).max(3650).default(90),
   maxBenefitAmount: z.number().positive().max(100_000_000).optional(),
 });

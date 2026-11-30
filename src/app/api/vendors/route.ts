@@ -3,7 +3,7 @@ import { z } from "zod";
 import { VendorReviewStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
-import { canAccessAssetForWrite, hasPermission } from "@/lib/rbac";
+import { canAccessAssetForRead, canAccessAssetForWrite, hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 
 export async function GET() {
@@ -22,7 +22,9 @@ export async function GET() {
     orderBy: { assetCode: "asc" },
   });
 
-  return NextResponse.json({ assets });
+  return NextResponse.json({
+    assets: assets.filter((a) => canAccessAssetForRead(auth.session, a)),
+  });
 }
 
 const upsertVendorSchema = z.object({

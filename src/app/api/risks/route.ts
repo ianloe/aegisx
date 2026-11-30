@@ -3,7 +3,7 @@ import { z } from "zod";
 import { FrameDimension, RiskCategory, RiskStatus, RiskTreatment } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
-import { canAccessAssetForWrite, hasPermission } from "@/lib/rbac";
+import { canAccessAssetForRead, canAccessAssetForWrite, hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 
 export async function GET(request: Request) {
@@ -21,6 +21,9 @@ export async function GET(request: Request) {
           id: true,
           assetCode: true,
           name: true,
+          ownerId: true,
+          overseerId: true,
+          businessUnitId: true,
           businessUnit: { select: { id: true, name: true } },
         },
       },
@@ -30,7 +33,9 @@ export async function GET(request: Request) {
     orderBy: { riskCode: "asc" },
   });
 
-  return NextResponse.json({ risks });
+  return NextResponse.json({
+    risks: risks.filter((r) => canAccessAssetForRead(auth.session, r.asset)),
+  });
 }
 
 const createRiskSchema = z.object({
@@ -155,6 +160,7 @@ export async function PATCH(request: Request) {
   }
   const isClosingOrReducing =
     (parsed.data.status === "CLOSED" && before.status !== "CLOSED") ||
+    (parsed.data.treatment === "ACCEPT" && before.treatment !== "ACCEPT") ||
     (parsed.data.residualLikelihood !== undefined && parsed.data.residualLikelihood < before.residualLikelihood) ||
     (parsed.data.residualImpact !== undefined && parsed.data.residualImpact < before.residualImpact);
   if (isClosingOrReducing && !hasPermission(auth.session.role, "aaef:signoff")) {

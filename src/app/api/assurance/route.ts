@@ -11,7 +11,7 @@ import {
 } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth/session";
-import { canAccessAssetForWrite, hasPermission } from "@/lib/rbac";
+import { canAccessAssetForRead, canAccessAssetForWrite, hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 import { convertCurrency } from "@/lib/governance/budget-and-gate";
 
@@ -66,7 +66,10 @@ export async function GET() {
     }),
   ]);
 
-  const enrichedAssets = assets.map((a) => {
+  const scopedAssets = assets.filter((a) => canAccessAssetForRead(session, a));
+  const scopedAssetIds = new Set(scopedAssets.map((a) => a.id));
+
+  const enrichedAssets = scopedAssets.map((a) => {
     const quarterlySpend = a.costItems.reduce(
       (sum, c) => sum + convertCurrency(c.amount, c.currency, a.quarterlyBudgetCurrency),
       0,
@@ -94,10 +97,10 @@ export async function GET() {
   return NextResponse.json({
     quarter,
     assets: enrichedAssets,
-    exceptions,
+    exceptions: session.role === "ASSET_OWNER" ? exceptions.filter((e) => !e.assetId || scopedAssetIds.has(e.assetId)) : exceptions,
     attestations,
-    incidents,
-    protocolEvents,
+    incidents: session.role === "ASSET_OWNER" ? incidents.filter((i) => scopedAssetIds.has(i.assetId)) : incidents,
+    protocolEvents: session.role === "ASSET_OWNER" ? protocolEvents.filter((p) => scopedAssetIds.has(p.sourceAssetId)) : protocolEvents,
   });
 }
 

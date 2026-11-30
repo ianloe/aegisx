@@ -98,6 +98,7 @@ vi.mock("../governance/alerts", () => ({
 }));
 
 import { GET as getAdminConfig } from "../../app/api/admin/config/route";
+import { GET as exportAssets } from "../../app/api/assets/export/route";
 import { POST as postAsset } from "../../app/api/assets/route";
 import { PATCH as patchAsset } from "../../app/api/assets/[id]/route";
 import { PATCH as patchRisk } from "../../app/api/risks/route";
@@ -435,5 +436,17 @@ describe("Security Controls on API Routes", () => {
       headers: { "x-forwarded-for": "1.2.3.4, 198.51.100.22" },
     });
     expect(getClientIp(req)).toBeNull();
+  });
+
+  it("blocks Executive role from bulk CSV export", async () => {
+    mockSession.mockResolvedValue({
+      id: "u-exec",
+      email: "exec@example.org",
+      name: "Exec",
+      role: "EXECUTIVE",
+      businessUnitId: null,
+    });
+    const res = await exportAssets();
+    expect(res.status).toBe(403);
   });
 });

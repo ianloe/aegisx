@@ -20,6 +20,12 @@ export default function LoginPage() {
   const [ssoInfo, setSsoInfo] = useState<{ enabled: boolean; providerName: string } | null>(null);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const ssoMfaChallenge = params.get("mfaChallenge");
+    if (ssoMfaChallenge) {
+      queueMicrotask(() => setMfaChallengeToken(ssoMfaChallenge));
+    }
+
     fetch("/api/auth/sso")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {

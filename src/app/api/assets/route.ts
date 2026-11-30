@@ -136,8 +136,14 @@ export async function POST(request: Request) {
         overseerId: data.overseerId || null,
         escalationPath: data.escalationPath || null,
         rolesLastReviewedAt: effectiveOwnerId ? new Date() : null,
-        lifecycleStage: LifecycleStage.IDEA,
-        autonomyLevel: AutonomyLevel.ASSISTIVE,
+        lifecycleStage:
+          auth.session.role === "ADMIN" || auth.session.role === "GOVERNANCE_OFFICE"
+            ? data.lifecycleStage
+            : LifecycleStage.IDEA,
+        autonomyLevel:
+          auth.session.role === "ADMIN" || auth.session.role === "GOVERNANCE_OFFICE"
+            ? data.autonomyLevel
+            : AutonomyLevel.ASSISTIVE,
         dataSensitivity: data.dataSensitivity,
         jurisdictions: data.jurisdictions,
         sourcingType: data.sourcingType,

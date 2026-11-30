@@ -7,6 +7,9 @@ import { toCsv } from "@/lib/csv";
 export async function GET() {
   const auth = await requireApiSession("assets:read");
   if (auth.error) return auth.error;
+  if (auth.session.role === "EXECUTIVE") {
+    return NextResponse.json({ error: "Executive role is not permitted to bulk-export the risk register." }, { status: 403 });
+  }
 
   const allRisks = await prisma.risk.findMany({
     include: { asset: true, owner: true },

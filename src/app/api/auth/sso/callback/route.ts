@@ -69,6 +69,9 @@ export async function GET(request: Request) {
   await prisma.authChallenge.delete({ where: { id: stateRow.id } });
 
   const issuerBase = sso.issuerUrl.replace(/\/+$/, "");
+  if (process.env.NODE_ENV === "production" && !issuerBase.startsWith("https://")) {
+    return NextResponse.json({ error: "SSO_ISSUER_URL must use https:// in production." }, { status: 400 });
+  }
   let expectedIssuer = issuerBase;
   let tokenEndpoint = `${issuerBase}/oauth/token`;
   let userinfoEndpoint = `${issuerBase}/userinfo`;

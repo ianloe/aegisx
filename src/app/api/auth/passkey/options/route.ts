@@ -5,12 +5,14 @@ import { checkRateLimit, getClientIp } from "@/lib/auth/rate-limit";
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
-  const rate = checkRateLimit(`passkey-opt:${ip ?? "anon"}`, 30, 5 * 60 * 1000);
-  if (!rate.allowed) {
-    return NextResponse.json(
-      { error: `Too many passkey option requests. Try again in ${rate.retryAfterSeconds}s.` },
-      { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } },
-    );
+  if (ip) {
+    const rate = checkRateLimit(`passkey-opt:${ip}`, 30, 5 * 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: `Too many passkey option requests. Try again in ${rate.retryAfterSeconds}s.` },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } },
+      );
+    }
   }
 
   // Opportunistically purge expired auth challenges

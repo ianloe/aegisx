@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Fingerprint, ShieldCheck, Trash2 } from "lucide-react";
+import { Fingerprint, KeyRound, ShieldCheck, Trash2 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,8 +28,13 @@ export function SecuritySettingsClient({ initialMfaEnabled, initialPasskeys }: P
   const [setupUri, setSetupUri] = useState<string | null>(null);
   const [setupQrDataUrl, setSetupQrDataUrl] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState("");
+  const [mfaPassword, setMfaPassword] = useState("");
   const [disableCode, setDisableCode] = useState("");
   const [deviceName, setDeviceName] = useState("Work Laptop Passkey");
+  const [passkeyPassword, setPasskeyPassword] = useState("");
+  const [currentPwd, setCurrentPwd] = useState("");
+  const [newPwd, setNewPwd] = useState("");
+  const [confirmPwd, setConfirmPwd] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -121,7 +126,12 @@ export function SecuritySettingsClient({ initialMfaEnabled, initialPasskeys }: P
                   const res = await fetch("/api/auth/security", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ action: "ENABLE_MFA", secret: setupSecret, code: totpCode }),
+                    body: JSON.stringify({
+                      action: "ENABLE_MFA",
+                      secret: setupSecret,
+                      code: totpCode,
+                      currentPassword: mfaPassword,
+                    }),
                   });
                   const data = await res.json();
                   if (res.ok) {
@@ -129,6 +139,7 @@ export function SecuritySettingsClient({ initialMfaEnabled, initialPasskeys }: P
                     setSetupUri(null);
                     setSetupQrDataUrl(null);
                     setTotpCode("");
+                    setMfaPassword("");
                     setStatusMsg("Authenticator App MFA enabled.");
                     await refreshSecurity();
                   } else {
@@ -157,14 +168,22 @@ export function SecuritySettingsClient({ initialMfaEnabled, initialPasskeys }: P
                     </div>
                   )}
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <Input
+                    required
+                    type="password"
+                    value={mfaPassword}
+                    onChange={(e) => setMfaPassword(e.target.value)}
+                    placeholder="Current password"
+                    className="max-w-[180px]"
+                  />
                   <Input
                     required
                     maxLength={6}
                     value={totpCode}
                     onChange={(e) => setTotpCode(e.target.value)}
-                    placeholder="Enter 6-digit code"
-                    className="max-w-[180px]"
+                    placeholder="6-digit code"
+                    className="max-w-[140px]"
                   />
                   <Button type="submit" size="sm">
                     Verify &amp; Enable MFA
@@ -210,11 +229,19 @@ export function SecuritySettingsClient({ initialMfaEnabled, initialPasskeys }: P
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4 text-xs">
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Input
                 value={deviceName}
                 onChange={(e) => setDeviceName(e.target.value)}
                 placeholder="Passkey label (e.g. MacBook Touch ID)"
+                className="flex-1 min-w-[160px]"
+              />
+              <Input
+                type="password"
+                value={passkeyPassword}
+                onChange={(e) => setPasskeyPassword(e.target.value)}
+                placeholder="Current password"
+                className="max-w-[170px]"
               />
               <Button
                 type="button"
@@ -222,9 +249,14 @@ export function SecuritySettingsClient({ initialMfaEnabled, initialPasskeys }: P
                 onClick={async () => {
                   setStatusMsg(null);
                   setErrorMsg(null);
+                  if (!passkeyPassword) {
+                    setErrorMsg("Enter your current password to register a passkey.");
+                    return;
+                  }
                   try {
-                    const res = await registerPasskey(deviceName);
+                    const res = await registerPasskey(deviceName, passkeyPassword);
                     if (res.ok) {
+                      setPasskeyPassword("");
                       setStatusMsg(`Registered passkey "${deviceName}".`);
                       await refreshSecurity();
                     } else {
@@ -276,6 +308,80 @@ export function SecuritySettingsClient({ initialMfaEnabled, initialPasskeys }: P
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <KeyRound className="h-4 w-4 text-primary" />
+            <span>Change Password</span>
+          </CardTitle>
+          <CardDescription>
+            Update your local account password (minimum 12 characters). Changing your password revokes all active sessions.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="text-xs">
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setStatusMsg(null);
+              setErrorMsg(null);
+              if (newPwd !== confirmPwd) {
+                setErrorMsg("New password and confirmation do not match.");
+                return;
+              }
+              const res = await fetch("/api/auth/security", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  action: "CHANGE_PASSWORD",
+                  currentPassword: currentPwd,
+                  newPassword: newPwd,
+                }),
+              });
+              const data = await res.json();
+              if (res.ok) {
+                setCurrentPwd("");
+                setNewPwd("");
+                setConfirmPwd("");
+                setStatusMsg("Password updated. Please sign in again with your new password.");
+              } else {
+                setErrorMsg(data.error || "Failed to update password.");
+              }
+            }}
+          >
+            <Input
+              required
+              type="password"
+              value={currentPwd}
+              onChange={(e) => setCurrentPwd(e.target.value)}
+              placeholder="Current password"
+              className="max-w-[200px]"
+            />
+            <Input
+              required
+              minLength={12}
+              type="password"
+              value={newPwd}
+              onChange={(e) => setNewPwd(e.target.value)}
+              placeholder="New password (min 12 chars)"
+              className="max-w-[220px]"
+            />
+            <Input
+              required
+              minLength={12}
+              type="password"
+              value={confirmPwd}
+              onChange={(e) => setConfirmPwd(e.target.value)}
+              placeholder="Confirm new password"
+              className="max-w-[220px]"
+            />
+            <Button type="submit" size="sm">
+              Update Password
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
     </div>
   );
 }

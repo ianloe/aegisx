@@ -116,22 +116,25 @@ export async function verifyAuditLogChain(db: PrismaClient, limit = 1000): Promi
   checked: number;
   brokenEntryId?: string;
 }> {
-  const entries = await db.auditLogEntry.findMany({
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  const newestFirst = await db.auditLogEntry.findMany({
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: limit,
   });
+  const entries = newestFirst.reverse();
 
-  let expectedPrev = "GENESIS";
+  let previousChainedHash: string | null = null;
+  let checked = 0;
   for (const entry of entries) {
     if (!entry.entryHash) {
-      expectedPrev = "GENESIS";
+      previousChainedHash = null;
       continue;
     }
-    if (entry.prevHash !== expectedPrev) {
-      return { valid: false, checked: entries.length, brokenEntryId: entry.id };
+    checked++;
+    if (previousChainedHash !== null && entry.prevHash !== previousChainedHash) {
+      return { valid: false, checked, brokenEntryId: entry.id };
     }
     const recomputed = computeAuditEntryHash({
-      prevHash: entry.prevHash,
+      prevHash: entry.prevHash ?? "GENESIS",
       actorId: entry.actorId,
       actorEmail: entry.actorEmail,
       action: entry.action,
@@ -142,10 +145,10 @@ export async function verifyAuditLogChain(db: PrismaClient, limit = 1000): Promi
       createdAt: entry.createdAt,
     });
     if (recomputed !== entry.entryHash) {
-      return { valid: false, checked: entries.length, brokenEntryId: entry.id };
+      return { valid: false, checked, brokenEntryId: entry.id };
     }
-    expectedPrev = entry.entryHash;
+    previousChainedHash = entry.entryHash;
   }
 
-  return { valid: true, checked: entries.length };
+  return { valid: true, checked };
 }

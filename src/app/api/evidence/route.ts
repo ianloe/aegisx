@@ -4,7 +4,8 @@ import fs from "fs/promises";
 import path from "path";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
-import { canAccessAssetForWrite } from "@/lib/rbac";
+import { canAccessAssetForRead, canAccessAssetForWrite } from "@/lib/rbac";
+import { resolveEvidenceAsset } from "@/lib/auth/evidence-scope";
 import { writeAuditLog } from "@/lib/audit";
 import { validateSafeHttpUrl } from "@/lib/security/url-guard";
 
@@ -30,6 +31,17 @@ export async function GET(request: Request) {
     orderBy: { createdAt: "desc" },
     take: 200,
   });
+
+  if (auth.session.role === "ASSET_OWNER") {
+    const filtered = [];
+    for (const item of items) {
+      const targetAsset = await resolveEvidenceAsset(item.entityType, item.entityId);
+      if (targetAsset && canAccessAssetForRead(auth.session, targetAsset)) {
+        filtered.push(item);
+      }
+    }
+    return NextResponse.json({ items: filtered });
+  }
 
   return NextResponse.json({ items });
 }
@@ -57,10 +69,10 @@ export async function POST(request: Request) {
     if (file.size > MAX_FILE_BYTES) {
       return NextResponse.json({ error: "File exceeds maximum size of 15 MB." }, { status: 400 });
     }
-    if (entityType === "ASSET" && auth.session.role === "ASSET_OWNER") {
-      const asset = await prisma.aIAsset.findUnique({ where: { id: entityId } });
-      if (!asset || !canAccessAssetForWrite(auth.session, asset)) {
-        return NextResponse.json({ error: "Forbidden: cannot upload evidence for another owner's or unit's asset." }, { status: 403 });
+    if (auth.session.role === "ASSET_OWNER") {
+      const targetAsset = await resolveEvidenceAsset(entityType, entityId);
+      if (!targetAsset || !canAccessAssetForWrite(auth.session, targetAsset)) {
+        return NextResponse.json({ error: "Forbidden: cannot upload evidence for another owner's or unit's record." }, { status: 403 });
       }
     }
 
@@ -112,10 +124,10 @@ export async function POST(request: Request) {
   if (!urlCheck.valid) {
     return NextResponse.json({ error: urlCheck.error || "Only http:// and https:// URLs are allowed." }, { status: 400 });
   }
-  if (entityType === "ASSET" && auth.session.role === "ASSET_OWNER") {
-    const asset = await prisma.aIAsset.findUnique({ where: { id: entityId } });
-    if (!asset || !canAccessAssetForWrite(auth.session, asset)) {
-      return NextResponse.json({ error: "Forbidden: cannot attach evidence for another owner's or unit's asset." }, { status: 403 });
+  if (auth.session.role === "ASSET_OWNER") {
+    const targetAsset = await resolveEvidenceAsset(entityType, entityId);
+    if (!targetAsset || !canAccessAssetForWrite(auth.session, targetAsset)) {
+      return NextResponse.json({ error: "Forbidden: cannot attach evidence for another owner's or unit's record." }, { status: 403 });
     }
   }
 

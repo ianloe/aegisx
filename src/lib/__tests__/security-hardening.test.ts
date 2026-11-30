@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import crypto from "crypto";
 import { maskSecretValue, validateSafeHttpUrl } from "../security/url-guard";
+import { decryptSecret, encryptSecret } from "../security/secret-crypto";
 import { checkRateLimit } from "../auth/rate-limit";
 import { escapeCsvCell } from "../csv";
 import { getRpInfo } from "../auth/passkey";
@@ -60,5 +62,23 @@ describe("Security Hardening Helpers", () => {
 
     // After window passes, requests are allowed again
     expect(checkRateLimit(key, 3, 60_000, base + 61_000).allowed).toBe(true);
+  });
+
+  it("encrypts secrets and decrypts both current and legacy-derived ciphertexts", () => {
+    const encrypted = encryptSecret("sk-test-secret-value");
+    expect(encrypted.startsWith("enc:v1:")).toBe(true);
+    expect(decryptSecret(encrypted)).toBe("sk-test-secret-value");
+
+    // Simulate a ciphertext encrypted with the legacy sha256(raw) key derivation
+    const legacyKey = crypto
+      .createHash("sha256")
+      .update("dev-only-insecure-session-secret-do-not-use-in-prod")
+      .digest();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv("aes-256-gcm", legacyKey, iv);
+    const enc = Buffer.concat([cipher.update("legacy-totp-secret", "utf8"), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    const legacyStored = `enc:v1:${iv.toString("base64url")}.${tag.toString("base64url")}.${enc.toString("base64url")}`;
+    expect(decryptSecret(legacyStored)).toBe("legacy-totp-secret");
   });
 });

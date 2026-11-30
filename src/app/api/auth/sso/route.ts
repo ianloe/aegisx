@@ -44,6 +44,9 @@ export async function GET(request: Request) {
     );
 
     const issuerBase = sso.issuerUrl.replace(/\/+$/, "");
+    if (process.env.NODE_ENV === "production" && !issuerBase.startsWith("https://")) {
+      return NextResponse.json({ error: "SSO_ISSUER_URL must use https:// in production." }, { status: 400 });
+    }
     let authorizeEndpoint = `${issuerBase}/authorize`;
     try {
       const discoveryRes = await fetch(`${issuerBase}/.well-known/openid-configuration`, {

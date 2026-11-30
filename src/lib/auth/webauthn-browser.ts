@@ -79,7 +79,10 @@ export async function signInWithPasskey(email?: string): Promise<{ ok: boolean; 
   return { ok: true };
 }
 
-export async function registerPasskey(deviceName: string): Promise<{ ok: boolean; error?: string }> {
+export async function registerPasskey(
+  deviceName: string,
+  currentPassword: string,
+): Promise<{ ok: boolean; error?: string }> {
   if (typeof window === "undefined" || !window.PublicKeyCredential) {
     return { ok: false, error: "Passkeys are not supported in this browser." };
   }
@@ -137,6 +140,7 @@ export async function registerPasskey(deviceName: string): Promise<{ ok: boolean
       publicKeySpki: arrayBufferToBase64(spkiBuffer),
       algorithm: alg,
       deviceName: deviceName.trim() || "Passkey",
+      currentPassword,
     }),
   });
 

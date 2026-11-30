@@ -160,19 +160,27 @@ export async function POST(request: Request) {
           return;
         }
       }
-    } else {
+    } else if (auth.session.role === "ASSET_OWNER") {
       if ((rawLifecycle && rawLifecycle !== "IDEA") || (rawAutonomy && rawAutonomy !== "ASSISTIVE")) {
         errors.push({
           row: rowNum,
-          message: `New assets imported via CSV must start at IDEA and ASSISTIVE; use Stage-Gate for promotion.`,
+          message: `New assets imported via CSV by Asset Owners must start at IDEA and ASSISTIVE; use Stage-Gate for promotion.`,
         });
         return;
       }
     }
 
     const assetType = (r.assetType?.trim().toUpperCase() || existing?.assetType || "COPILOT") as AssetType;
-    const lifecycleStage = existing ? existing.lifecycleStage : LifecycleStage.IDEA;
-    const autonomyLevel = existing ? existing.autonomyLevel : AutonomyLevel.ASSISTIVE;
+    const lifecycleStage = existing
+      ? existing.lifecycleStage
+      : auth.session.role === "ADMIN" || auth.session.role === "GOVERNANCE_OFFICE"
+        ? ((rawLifecycle as LifecycleStage) || LifecycleStage.IDEA)
+        : LifecycleStage.IDEA;
+    const autonomyLevel = existing
+      ? existing.autonomyLevel
+      : auth.session.role === "ADMIN" || auth.session.role === "GOVERNANCE_OFFICE"
+        ? ((rawAutonomy as AutonomyLevel) || AutonomyLevel.ASSISTIVE)
+        : AutonomyLevel.ASSISTIVE;
     const dataSensitivity = (r.dataSensitivity?.trim().toUpperCase() || existing?.dataSensitivity || "INTERNAL") as DataSensitivity;
     const sourcingType = (r.sourcingType?.trim().toUpperCase() || existing?.sourcingType || "IN_HOUSE") as SourcingType;
 

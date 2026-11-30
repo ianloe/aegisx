@@ -9,7 +9,7 @@ import {
 } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
-import { canAccessAssetForWrite } from "@/lib/rbac";
+import { canAccessAssetForRead, canAccessAssetForWrite } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
@@ -50,6 +50,9 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 
   if (!asset) {
     return NextResponse.json({ error: "AI asset not found." }, { status: 404 });
+  }
+  if (!canAccessAssetForRead(auth.session, asset)) {
+    return NextResponse.json({ error: "Forbidden: asset belongs to another owner or business unit." }, { status: 403 });
   }
 
   return NextResponse.json({ asset });

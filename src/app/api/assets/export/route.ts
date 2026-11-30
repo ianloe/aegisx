@@ -7,6 +7,9 @@ import { toCsv } from "@/lib/csv";
 export async function GET() {
   const auth = await requireApiSession("assets:read");
   if (auth.error) return auth.error;
+  if (auth.session.role === "EXECUTIVE") {
+    return NextResponse.json({ error: "Executive role is not permitted to bulk-export the asset register." }, { status: 403 });
+  }
 
   const allAssets = await prisma.aIAsset.findMany({
     include: {
