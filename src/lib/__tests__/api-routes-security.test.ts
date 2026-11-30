@@ -534,4 +534,32 @@ describe("Security Controls on API Routes", () => {
     checkRateLimit(key, 3, 60_000);
     expect(peekRateLimit(key, 3, 60_000).allowed).toBe(false);
   });
+
+  it("requires an explicit ownerId when ADMIN creates an AI asset", async () => {
+    mockSession.mockResolvedValue({
+      id: "u-admin",
+      email: "admin@example.org",
+      name: "Admin",
+      role: "ADMIN",
+      businessUnitId: null,
+    });
+    const res = await postAsset(
+      new Request("http://localhost/api/assets", {
+        method: "POST",
+        body: JSON.stringify({
+          name: "Unowned Prod Agent",
+          description: "Missing ownerId should fail",
+          assetType: "AUTONOMOUS_AGENT",
+          businessUnitId: "bu-uk",
+          country: "United Kingdom",
+          lifecycleStage: "PRODUCTION",
+          autonomyLevel: "AUTONOMOUS",
+          dataSensitivity: "INTERNAL",
+          sourcingType: "IN_HOUSE",
+          isAgent: true,
+        }),
+      }),
+    );
+    expect(res.status).toBe(400);
+  });
 });

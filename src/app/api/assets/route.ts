@@ -104,6 +104,12 @@ export async function POST(request: Request) {
     }
   }
   const effectiveOwnerId = auth.session.role === "ASSET_OWNER" ? auth.session.id : data.ownerId || null;
+  if (!effectiveOwnerId) {
+    return NextResponse.json(
+      { error: "An Accountable Owner (ownerId) is required when registering an AI asset." },
+      { status: 400 },
+    );
+  }
   if (data.overseerId && effectiveOwnerId && data.overseerId === effectiveOwnerId) {
     return NextResponse.json(
       { error: "The Accountable Owner and Human Overseer must be distinct individuals." },
