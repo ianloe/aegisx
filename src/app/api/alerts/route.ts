@@ -15,16 +15,22 @@ async function getAlertDeliveryScopeWhere(session: {
   businessUnitId: string | null;
 }) {
   if (session.role !== "ASSET_OWNER") return {};
-  const assets = await prisma.aIAsset.findMany({
-    where: assetReadScopeWhere(session),
-    select: { id: true },
-  });
+  const assetWhere = assetReadScopeWhere(session);
+  const [assets, gateRequests, shadowCandidates] = await Promise.all([
+    prisma.aIAsset.findMany({ where: assetWhere, select: { id: true } }),
+    prisma.stageGateRequest.findMany({ where: { asset: assetWhere }, select: { id: true } }),
+    prisma.shadowAiCandidate.findMany({ where: { matchedAsset: assetWhere }, select: { id: true } }),
+  ]);
   const allowedAssetIds = assets.map((a) => a.id);
+  const allowedGateIds = gateRequests.map((g) => g.id);
+  const allowedShadowIds = shadowCandidates.map((s) => s.id);
   return {
     OR: [
       { entityType: null },
       { entityId: null },
-      { entityType: "ASSET", entityId: { in: allowedAssetIds } },
+      { entityType: { in: ["AI_ASSET", "ASSET"] }, entityId: { in: allowedAssetIds } },
+      { entityType: "STAGE_GATE_REQUEST", entityId: { in: allowedGateIds } },
+      { entityType: "SHADOW_AI", entityId: { in: allowedShadowIds } },
     ],
   };
 }

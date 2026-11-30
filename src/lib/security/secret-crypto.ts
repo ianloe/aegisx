@@ -49,6 +49,15 @@ function getKey(): Buffer {
 function getDecryptionKeys(): Buffer[] {
   const primary = getRawSecretMaterial();
   const keys = [deriveV1Key(primary), deriveLegacyKey(primary)];
+  const prevKeys = (process.env.ENCRYPTION_KEY_PREVIOUS || "")
+    .split(",")
+    .map((k) => k.trim())
+    .filter(Boolean);
+  for (const prev of prevKeys) {
+    if (prev !== primary) {
+      keys.push(deriveV1Key(prev), deriveLegacyKey(prev));
+    }
+  }
   const encKey = process.env.ENCRYPTION_KEY?.trim();
   const sessSecret = process.env.SESSION_SECRET?.trim();
   if (encKey && sessSecret && sessSecret !== primary) {

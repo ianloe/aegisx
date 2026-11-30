@@ -56,6 +56,7 @@ export function IntegrationsClient({
   const [alertRules, setAlertRules] = useState<AlertRuleRow[]>(initialAlertRules);
   const [telemetryKeys, setTelemetryKeys] = useState<TelemetryKeyRow[]>(initialTelemetryKeys);
   const [newKeyName, setNewKeyName] = useState("");
+  const [newKeyAssetScope, setNewKeyAssetScope] = useState<string>("*");
   const [createdPlaintextKey, setCreatedPlaintextKey] = useState<string | null>(null);
   const [simAssetCode, setSimAssetCode] = useState(assets[0]?.assetCode || "");
   const [simAmount, setSimAmount] = useState("1250");
@@ -158,26 +159,44 @@ except (UsageLimitExceeded, UnexpectedModelBehavior) as exc:
                   const res = await fetch("/api/telemetry/keys", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ name: newKeyName }),
+                    body: JSON.stringify({
+                      name: newKeyName,
+                      allowedAssetCodes: [newKeyAssetScope],
+                    }),
                   });
                   const data = await res.json();
                   if (res.ok) {
                     setTelemetryKeys((prev) => [data.key, ...prev]);
                     setCreatedPlaintextKey(data.plaintextToken);
                     setNewKeyName("");
+                    setNewKeyAssetScope("*");
                     setStatusMsg(`Created telemetry API key "${data.key.name}".`);
                   } else {
                     setErrorMsg(data.error || "Failed to create API key.");
                   }
                 }}
-                className="flex gap-2"
+                className="flex flex-wrap gap-2"
               >
                 <Input
                   required
+                  className="flex-1 min-w-[180px]"
                   placeholder="Key name (e.g. Langfuse Production)"
                   value={newKeyName}
                   onChange={(e) => setNewKeyName(e.target.value)}
                 />
+                <select
+                  aria-label="Allowed asset scope"
+                  className="h-9 rounded-md border border-input bg-background px-2 text-xs"
+                  value={newKeyAssetScope}
+                  onChange={(e) => setNewKeyAssetScope(e.target.value)}
+                >
+                  <option value="*">All assets (*)</option>
+                  {assets.map((a) => (
+                    <option key={a.id} value={a.assetCode}>
+                      {a.assetCode} — {a.name}
+                    </option>
+                  ))}
+                </select>
                 <Button type="submit">Generate Key</Button>
               </form>
             )}

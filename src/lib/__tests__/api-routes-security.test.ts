@@ -512,9 +512,15 @@ describe("Security Controls on API Routes", () => {
 
       process.env.ENCRYPTION_KEY = "b".repeat(64);
       expect(decryptSecret(cipher)).toBe("totp-secret-value");
+
+      const cipherUnderB = encryptSecret("webhook-secret-b");
+      process.env.ENCRYPTION_KEY = "c".repeat(64);
+      process.env.ENCRYPTION_KEY_PREVIOUS = "b".repeat(64);
+      expect(decryptSecret(cipherUnderB)).toBe("webhook-secret-b");
     } finally {
       if (prevEnc === undefined) delete process.env.ENCRYPTION_KEY;
       else process.env.ENCRYPTION_KEY = prevEnc;
+      delete process.env.ENCRYPTION_KEY_PREVIOUS;
       if (prevSess === undefined) delete process.env.SESSION_SECRET;
       else process.env.SESSION_SECRET = prevSess;
     }
