@@ -13,6 +13,7 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npx prisma generate
 RUN npx esbuild prisma/seed.ts --bundle --platform=node --packages=external --outfile=prisma/seed.cjs
+RUN npx esbuild prisma/reencrypt-secrets.ts --bundle --platform=node --packages=external --outfile=prisma/reencrypt-secrets.cjs
 RUN npm run build
 
 FROM base AS runner

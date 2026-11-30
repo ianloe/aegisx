@@ -147,6 +147,15 @@ The governance scheduler also periodically writes the latest audit entry ID and 
 
 In production (`NODE_ENV=production`), `ENCRYPTION_KEY` (at least 32 characters) is required for encrypting new secrets (`User.mfaSecret`, AI provider API keys, and alert webhooks). Existing installations upgrading from earlier versions where secrets were encrypted with `SESSION_SECRET` continue to decrypt cleanly via the `SESSION_SECRET` decryption-only fallback until re-encrypted.
 
+To rotate `ENCRYPTION_KEY` (or migrate off `SESSION_SECRET`):
+1. Set `ENCRYPTION_KEY` to the new 64-character hex key and set `ENCRYPTION_KEY_PREVIOUS` to the old `ENCRYPTION_KEY` value (if rotating from a prior `ENCRYPTION_KEY`; if migrating from `SESSION_SECRET`, leave `SESSION_SECRET` unchanged during this step).
+2. Restart the container (`docker compose up -d`), then run the idempotent re-encryption command inside the container:
+   ```bash
+   docker compose exec app node ./prisma/reencrypt-secrets.cjs
+   ```
+3. Confirm `failureCount` is `0` in the JSON summary (the script never prints secret values and leaves any undecryptable record untouched).
+4. Once `failureCount` is `0`, remove `ENCRYPTION_KEY_PREVIOUS` from `.env` (or rotate `SESSION_SECRET` if migrating off it) and restart the container.
+
 ---
 
 ## 5. Replacing Placeholder Framework Content
