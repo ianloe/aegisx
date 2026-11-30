@@ -1,4 +1,6 @@
 import dns from "dns/promises";
+import http from "http";
+import https from "https";
 import net from "net";
 
 function isPrivateOrReservedIpv4(ip: string): boolean {
@@ -122,7 +124,7 @@ export function validateSafeHttpUrl(
 export async function validateSafeOutboundUrl(
   rawUrl: string,
   options: { allowPrivateNetwork?: boolean } = {},
-): Promise<{ valid: boolean; url?: URL; error?: string }> {
+): Promise<{ valid: boolean; url?: URL; pinnedAddress?: string; error?: string }> {
   const staticCheck = validateSafeHttpUrl(rawUrl, options);
   if (!staticCheck.valid || !staticCheck.url) {
     return staticCheck;
@@ -130,11 +132,14 @@ export async function validateSafeOutboundUrl(
 
   const bareHost = staticCheck.url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (net.isIP(bareHost) !== 0) {
-    return staticCheck;
+    return { ...staticCheck, pinnedAddress: bareHost };
   }
 
   try {
     const records = await dns.lookup(bareHost, { all: true });
+    if (records.length === 0) {
+      return { valid: false, error: "DNS lookup returned no addresses." };
+    }
     for (const rec of records) {
       if (isCloudMetadataIp(rec.address)) {
         return { valid: false, error: "Cloud metadata addresses are blocked." };
@@ -143,11 +148,78 @@ export async function validateSafeOutboundUrl(
         return { valid: false, error: "Private or loopback network URLs are blocked." };
       }
     }
+    return { ...staticCheck, pinnedAddress: records[0].address };
   } catch {
-    // Allow DNS resolution failures to be handled by the caller's fetch timeout/error
+    return { valid: false, error: "Unable to resolve outbound hostname." };
+  }
+}
+
+/**
+ * Performs an outbound HTTP(S) request pinned to the DNS-validated IP address
+ * (preventing DNS rebinding), preserving TLS SNI/certificate hostname verification
+ * and never following redirects.
+ */
+export async function safePinnedFetch(
+  rawUrl: string,
+  init: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+  } = {},
+  options: { allowPrivateNetwork?: boolean } = {},
+): Promise<{ ok: boolean; status: number; text: string }> {
+  const check = await validateSafeOutboundUrl(rawUrl, options);
+  if (!check.valid || !check.url || !check.pinnedAddress) {
+    throw new Error(check.error || "Outbound URL rejected.");
   }
 
-  return staticCheck;
+  const targetUrl = check.url;
+  const pinnedIp = check.pinnedAddress;
+  const family = net.isIP(pinnedIp) === 6 ? 6 : 4;
+  const isHttps = targetUrl.protocol === "https:";
+  const transport = isHttps ? https : http;
+  const port = targetUrl.port ? Number(targetUrl.port) : isHttps ? 443 : 80;
+
+  return new Promise((resolve, reject) => {
+    const req = transport.request(
+      {
+        hostname: targetUrl.hostname,
+        port,
+        path: `${targetUrl.pathname}${targetUrl.search}`,
+        method: init.method || "GET",
+        headers: init.headers,
+        servername: isHttps ? targetUrl.hostname : undefined,
+        lookup: (_hostname, _opts, cb) => {
+          cb(null, pinnedIp, family);
+        },
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400) {
+          res.resume();
+          resolve({ ok: false, status, text: "Redirects are disabled for outbound requests." });
+          return;
+        }
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          resolve({ ok: status >= 200 && status < 300, status, text });
+        });
+      },
+    );
+
+    const timeoutMs = init.timeoutMs ?? 8000;
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error(`Outbound request timed out after ${timeoutMs}ms.`));
+    });
+    req.on("error", reject);
+    if (init.body !== undefined) {
+      req.write(init.body);
+    }
+    req.end();
+  });
 }
 
 export function maskSecretValue(raw: string | null | undefined): string | null {

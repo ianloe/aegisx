@@ -174,13 +174,17 @@ export async function anchorLatestAuditEntry(
   const anchorUrl = options.anchorUrl ?? process.env.AUDIT_ANCHOR_URL?.trim();
   if (anchorUrl) {
     try {
-      await fetch(anchorUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(record),
-        redirect: "manual",
-        signal: AbortSignal.timeout(5000),
-      });
+      const { safePinnedFetch } = await import("@/lib/security/url-guard");
+      await safePinnedFetch(
+        anchorUrl,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(record),
+          timeoutMs: 5000,
+        },
+        { allowPrivateNetwork: process.env.ALLOW_LOCAL_WEBHOOKS === "true" },
+      );
     } catch {
       // External collector unavailability should not crash the scheduler
     }

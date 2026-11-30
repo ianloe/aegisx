@@ -1,6 +1,6 @@
 import { AlertChannel, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { validateSafeOutboundUrl } from "@/lib/security/url-guard";
+import { safePinnedFetch } from "@/lib/security/url-guard";
 import { decryptSecret } from "@/lib/security/secret-crypto";
 
 export interface DispatchAlertInput {
@@ -27,18 +27,13 @@ export async function dispatchAlert(
   const decryptedWebhook = decryptSecret(rule?.webhookUrl);
 
   if (channel === "WEBHOOK" && decryptedWebhook) {
-    const check = await validateSafeOutboundUrl(decryptedWebhook, {
-      allowPrivateNetwork: process.env.ALLOW_LOCAL_WEBHOOKS === "true",
-    });
-    if (!check.valid) {
-      delivered = false;
-    } else {
-      try {
-        const res = await fetch(decryptedWebhook, {
+    try {
+      const res = await safePinnedFetch(
+        decryptedWebhook,
+        {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          redirect: "error",
-          signal: AbortSignal.timeout(8000),
+          timeoutMs: 8000,
           body: JSON.stringify({
             text: `[Aegis ${input.severity ?? "INFO"}] ${input.title}: ${input.message}`,
             title: input.title,
@@ -49,24 +44,28 @@ export async function dispatchAlert(
             entityId: input.entityId,
             timestamp: new Date().toISOString(),
           }),
-        });
-        delivered = res.ok;
-      } catch {
-        delivered = false;
-      }
+        },
+        { allowPrivateNetwork: process.env.ALLOW_LOCAL_WEBHOOKS === "true" },
+      );
+      delivered = res.ok;
+    } catch {
+      delivered = false;
     }
   } else if (channel === "TELEGRAM" && decryptedWebhook && rule?.telegramChatId) {
     try {
       const botToken = decryptedWebhook.trim();
-      const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(8000),
-        body: JSON.stringify({
-          chat_id: rule.telegramChatId.trim(),
-          text: `[Aegis ${input.severity ?? "INFO"}] ${input.title}\n\n${input.message}`,
-        }),
-      });
+      const res = await safePinnedFetch(
+        `https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          timeoutMs: 8000,
+          body: JSON.stringify({
+            chat_id: rule.telegramChatId.trim(),
+            text: `[Aegis ${input.severity ?? "INFO"}] ${input.title}\n\n${input.message}`,
+          }),
+        },
+      );
       delivered = res.ok;
     } catch {
       delivered = false;

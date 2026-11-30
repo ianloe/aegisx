@@ -1,5 +1,5 @@
 import { prisma } from "../prisma";
-import { validateSafeOutboundUrl } from "../security/url-guard";
+import { safePinnedFetch } from "../security/url-guard";
 import { decryptSecret } from "../security/secret-crypto";
 
 export type AiProviderType = "OPENAI" | "OPENROUTER" | "GEMINI" | "ANTHROPIC" | "CUSTOM_OPENAI";
@@ -109,21 +109,20 @@ export async function generateAiCompletion(params: {
   try {
     if (cfg.provider === "GEMINI") {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-      const res = await fetch(url, {
+      const res = await safePinnedFetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "x-goog-api-key": cfg.apiKey,
         },
-        redirect: "error",
-        signal: controller.signal,
+        timeoutMs: 25000,
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: params.systemPrompt }] },
           contents: [{ role: "user", parts: [{ text: params.userPrompt }] }],
           generationConfig: { temperature: cfg.temperature ?? 0.2 },
         }),
       });
-      const json = (await res.json()) as {
+      const json = JSON.parse(res.text) as {
         error?: { message?: string };
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
       };
@@ -136,15 +135,14 @@ export async function generateAiCompletion(params: {
     }
 
     if (cfg.provider === "ANTHROPIC") {
-      const res = await fetch("https://api.anthropic.com/v1/messages", {
+      const res = await safePinnedFetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "x-api-key": cfg.apiKey,
           "anthropic-version": "2023-06-01",
         },
-        redirect: "error",
-        signal: controller.signal,
+        timeoutMs: 25000,
         body: JSON.stringify({
           model,
           max_tokens: 1024,
@@ -153,7 +151,7 @@ export async function generateAiCompletion(params: {
           messages: [{ role: "user", content: params.userPrompt }],
         }),
       });
-      const json = (await res.json()) as {
+      const json = JSON.parse(res.text) as {
         error?: { message?: string };
         content?: Array<{ type?: string; text?: string }>;
       };
@@ -166,14 +164,8 @@ export async function generateAiCompletion(params: {
     }
 
     // OPENAI, OPENROUTER, CUSTOM_OPENAI
-    if (cfg.provider === "CUSTOM_OPENAI") {
-      if (!cfg.baseUrl.trim()) {
-        throw new Error("Base URL is required for Custom OpenAI-Compatible providers.");
-      }
-      const check = await validateSafeOutboundUrl(cfg.baseUrl, { allowPrivateNetwork: true });
-      if (!check.valid) {
-        throw new Error(check.error || "Invalid Custom Base URL.");
-      }
+    if (cfg.provider === "CUSTOM_OPENAI" && !cfg.baseUrl.trim()) {
+      throw new Error("Base URL is required for Custom OpenAI-Compatible providers.");
     }
     const url = buildChatCompletionsUrl(cfg.provider, cfg.baseUrl);
     const headers: Record<string, string> = {
@@ -187,21 +179,24 @@ export async function generateAiCompletion(params: {
       headers["X-Title"] = "Aegis AI Governance Platform";
     }
 
-    const res = await fetch(url, {
-      method: "POST",
-      headers,
-      redirect: "error",
-      signal: controller.signal,
-      body: JSON.stringify({
-        model,
-        temperature: cfg.temperature ?? 0.2,
-        messages: [
-          { role: "system", content: params.systemPrompt },
-          { role: "user", content: params.userPrompt },
-        ],
-      }),
-    });
-    const json = (await res.json()) as {
+    const res = await safePinnedFetch(
+      url,
+      {
+        method: "POST",
+        headers,
+        timeoutMs: 25000,
+        body: JSON.stringify({
+          model,
+          temperature: cfg.temperature ?? 0.2,
+          messages: [
+            { role: "system", content: params.systemPrompt },
+            { role: "user", content: params.userPrompt },
+          ],
+        }),
+      },
+      { allowPrivateNetwork: cfg.provider === "CUSTOM_OPENAI" },
+    );
+    const json = JSON.parse(res.text) as {
       error?: { message?: string };
       choices?: Array<{ message?: { content?: string } }>;
     };

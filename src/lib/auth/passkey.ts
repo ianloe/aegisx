@@ -22,8 +22,13 @@ export function getRpInfo(request: Request): { rpId: string; origin: string } {
         origin: originUrl.origin,
       };
     } catch {
-      // Fall through to host header if APP_ORIGIN is malformed
+      if (process.env.NODE_ENV === "production") {
+        throw new Error("APP_ORIGIN is malformed in production.");
+      }
     }
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("APP_ORIGIN must be configured in production for WebAuthn.");
   }
   const rawHost = (request.headers.get("host") || "localhost:3000").trim();
   const hostHeader = /^[a-zA-Z0-9.-]+(:\d+)?$/.test(rawHost) ? rawHost : "localhost:3000";

@@ -143,6 +143,10 @@ The governance scheduler also periodically writes the latest audit entry ID and 
 - **What this protects against:** Compromising the application runtime or its database role cannot rewrite historical audit rows, disable the immutability trigger, or silently re-chain the log without failing external anchor verification (when `AUDIT_ANCHOR_URL` ships anchors to a separate host/collector or `AUDIT_ANCHOR_FILE` is mounted append-only/shipped off-host).
 - **What this does not protect against:** Anyone holding database owner/superuser credentials (`POSTGRES_USER`) or root access on the host can still alter database tables or local files. For full off-host immutability, configure `AUDIT_ANCHOR_URL` to an external append-only log collector.
 
+### Encryption Key Requirement & Upgrade Behaviour
+
+In production (`NODE_ENV=production`), `ENCRYPTION_KEY` (at least 32 characters) is required for encrypting new secrets (`User.mfaSecret`, AI provider API keys, and alert webhooks). Existing installations upgrading from earlier versions where secrets were encrypted with `SESSION_SECRET` continue to decrypt cleanly via the `SESSION_SECRET` decryption-only fallback until re-encrypted.
+
 ---
 
 ## 5. Replacing Placeholder Framework Content

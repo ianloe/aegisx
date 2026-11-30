@@ -11,6 +11,37 @@ import { validateSafeHttpUrl } from "@/lib/security/url-guard";
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads");
 const MAX_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_MULTIPART_BODY_BYTES = MAX_FILE_BYTES + 1024 * 1024; // 15 MB file + 1 MB form metadata
+
+async function readBodyWithByteLimit(request: Request, maxBytes: number): Promise<Uint8Array> {
+  if (!request.body) {
+    return new Uint8Array(0);
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error("PAYLOAD_TOO_LARGE");
+      }
+      chunks.push(value);
+    }
+  }
+
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    combined.set(c, offset);
+    offset += c.byteLength;
+  }
+  return combined;
+}
 
 export async function GET(request: Request) {
   const auth = await requireApiSession("assets:read");
@@ -51,13 +82,19 @@ export async function POST(request: Request) {
   if (auth.error) return auth.error;
 
   const contentType = request.headers.get("content-type") || "";
-  const contentLength = Number(request.headers.get("content-length") || "0");
-  if (Number.isFinite(contentLength) && contentLength > MAX_FILE_BYTES + 1024 * 1024) {
-    return NextResponse.json({ error: "Request body exceeds maximum upload size of 15 MB." }, { status: 413 });
+  let rawBody: Uint8Array;
+  try {
+    rawBody = await readBodyWithByteLimit(request, MAX_MULTIPART_BODY_BYTES);
+  } catch (err) {
+    if (err instanceof Error && err.message === "PAYLOAD_TOO_LARGE") {
+      return NextResponse.json({ error: "Request body exceeds maximum upload size of 15 MB." }, { status: 413 });
+    }
+    return NextResponse.json({ error: "Unable to read upload body." }, { status: 400 });
   }
+  const boundedRequest = new Response(Buffer.from(rawBody), { headers: request.headers });
 
   if (contentType.includes("multipart/form-data")) {
-    const formData = await request.formData();
+    const formData = await boundedRequest.formData();
     const title = String(formData.get("title") || "").trim();
     const entityType = String(formData.get("entityType") || "ASSET").trim();
     const entityId = String(formData.get("entityId") || "").trim();
@@ -111,7 +148,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ evidence: created }, { status: 201 });
   }
 
-  const body = await request.json();
+  const body = await boundedRequest.json();
   const title = String(body.title || "").trim();
   const url = String(body.url || "").trim();
   const entityType = String(body.entityType || "ASSET").trim();

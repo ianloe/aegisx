@@ -2,7 +2,7 @@ import crypto from "crypto";
 
 const PREFIX = "enc:v1:";
 
-function getRawSecretMaterial(): string {
+function getEncryptionMaterial(): string {
   const encKey = process.env.ENCRYPTION_KEY?.trim();
   if (encKey) {
     if (process.env.NODE_ENV === "production" && (encKey.length < 32 || encKey.includes("CHANGE_ME"))) {
@@ -10,21 +10,18 @@ function getRawSecretMaterial(): string {
     }
     return encKey;
   }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("ENCRYPTION_KEY must be set in production for encrypting secrets.");
+  }
   const sessSecret = process.env.SESSION_SECRET?.trim();
   if (sessSecret) {
-    if (process.env.NODE_ENV === "production" && (sessSecret.length < 32 || sessSecret.includes("CHANGE_ME"))) {
-      throw new Error("SESSION_SECRET must be at least 32 characters and not a placeholder in production.");
-    }
     return sessSecret;
-  }
-  if (process.env.NODE_ENV === "production") {
-    throw new Error("ENCRYPTION_KEY or SESSION_SECRET must be set in production.");
   }
   return "dev-only-insecure-session-secret-do-not-use-in-prod";
 }
 
 export function validateSecretConfig(): void {
-  getRawSecretMaterial();
+  getEncryptionMaterial();
   const sessSecret = process.env.SESSION_SECRET?.trim();
   if (
     process.env.NODE_ENV === "production" &&
@@ -43,25 +40,32 @@ function deriveLegacyKey(material: string): Buffer {
 }
 
 function getKey(): Buffer {
-  return deriveV1Key(getRawSecretMaterial());
+  return deriveV1Key(getEncryptionMaterial());
 }
 
 function getDecryptionKeys(): Buffer[] {
-  const primary = getRawSecretMaterial();
-  const keys = [deriveV1Key(primary), deriveLegacyKey(primary)];
+  const keys: Buffer[] = [];
+  const encKey = process.env.ENCRYPTION_KEY?.trim();
+  if (encKey) {
+    keys.push(deriveV1Key(encKey), deriveLegacyKey(encKey));
+  }
   const prevKeys = (process.env.ENCRYPTION_KEY_PREVIOUS || "")
     .split(",")
     .map((k) => k.trim())
     .filter(Boolean);
   for (const prev of prevKeys) {
-    if (prev !== primary) {
+    if (prev !== encKey) {
       keys.push(deriveV1Key(prev), deriveLegacyKey(prev));
     }
   }
-  const encKey = process.env.ENCRYPTION_KEY?.trim();
+  // Decryption-only fallback for existing installations upgrading from SESSION_SECRET
   const sessSecret = process.env.SESSION_SECRET?.trim();
-  if (encKey && sessSecret && sessSecret !== primary) {
+  if (sessSecret && sessSecret !== encKey) {
     keys.push(deriveV1Key(sessSecret), deriveLegacyKey(sessSecret));
+  }
+  if (keys.length === 0) {
+    const devFallback = getEncryptionMaterial();
+    keys.push(deriveV1Key(devFallback), deriveLegacyKey(devFallback));
   }
   return keys;
 }
