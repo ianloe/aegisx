@@ -18,6 +18,10 @@ if [ "$NODE_ENV" = "production" ]; then
       exit 1
       ;;
   esac
+  if [ "$TRUST_PROXY" != "true" ] && [ "$ALLOW_NO_TRUSTED_PROXY" != "true" ]; then
+    echo "FATAL: TRUST_PROXY=true is required in production (or set ALLOW_NO_TRUSTED_PROXY=true for local evaluation)." >&2
+    exit 1
+  fi
 fi
 
 echo "{\"level\":\"info\",\"msg\":\"Running Prisma migrations...\"}"

@@ -1,13 +1,14 @@
 interface Bucket {
   timestamps: number[];
+  windowMs: number;
 }
 
 const buckets = new Map<string, Bucket>();
 const MAX_BUCKETS = 10_000;
 
-function pruneExpiredBuckets(windowMs: number, nowMs: number): void {
-  const cutoff = nowMs - windowMs;
+function pruneExpiredBuckets(nowMs: number): void {
   for (const [k, b] of buckets) {
+    const cutoff = nowMs - b.windowMs;
     const active = b.timestamps.filter((t) => t > cutoff);
     if (active.length === 0) {
       buckets.delete(k);
@@ -39,6 +40,49 @@ export function peekRateLimit(
 }
 
 /**
+ * Atomically reserves an attempt slot before an async check (preventing parallel race bypasses).
+ * Call `releaseRateLimit` if the check succeeds and should not count as a failure.
+ */
+export function reserveRateLimit(
+  key: string,
+  maxAttempts = 10,
+  windowMs = 5 * 60 * 1000,
+  nowMs = Date.now(),
+): { allowed: boolean; retryAfterSeconds: number; reservationToken: number | null } {
+  if (buckets.size > MAX_BUCKETS) {
+    pruneExpiredBuckets(nowMs);
+  }
+  const bucket = buckets.get(key) ?? { timestamps: [], windowMs };
+  bucket.windowMs = Math.max(bucket.windowMs, windowMs);
+  const cutoff = nowMs - windowMs;
+  bucket.timestamps = bucket.timestamps.filter((t) => t > cutoff);
+
+  if (bucket.timestamps.length >= maxAttempts) {
+    const oldest = bucket.timestamps[0] ?? nowMs;
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - nowMs) / 1000));
+    buckets.set(key, bucket);
+    return { allowed: false, retryAfterSeconds, reservationToken: null };
+  }
+
+  bucket.timestamps.push(nowMs);
+  buckets.set(key, bucket);
+  return { allowed: true, retryAfterSeconds: 0, reservationToken: nowMs };
+}
+
+export function releaseRateLimit(key: string, reservationToken: number | null): void {
+  if (reservationToken === null) return;
+  const bucket = buckets.get(key);
+  if (!bucket) return;
+  const idx = bucket.timestamps.indexOf(reservationToken);
+  if (idx !== -1) {
+    bucket.timestamps.splice(idx, 1);
+  }
+  if (bucket.timestamps.length === 0) {
+    buckets.delete(key);
+  }
+}
+
+/**
  * In-memory sliding-window rate limiter for auth endpoints.
  */
 export function checkRateLimit(
@@ -47,23 +91,8 @@ export function checkRateLimit(
   windowMs = 5 * 60 * 1000,
   nowMs = Date.now(),
 ): { allowed: boolean; retryAfterSeconds: number } {
-  if (buckets.size > MAX_BUCKETS) {
-    pruneExpiredBuckets(windowMs, nowMs);
-  }
-  const bucket = buckets.get(key) ?? { timestamps: [] };
-  const cutoff = nowMs - windowMs;
-  bucket.timestamps = bucket.timestamps.filter((t) => t > cutoff);
-
-  if (bucket.timestamps.length >= maxAttempts) {
-    const oldest = bucket.timestamps[0] ?? nowMs;
-    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - nowMs) / 1000));
-    buckets.set(key, bucket);
-    return { allowed: false, retryAfterSeconds };
-  }
-
-  bucket.timestamps.push(nowMs);
-  buckets.set(key, bucket);
-  return { allowed: true, retryAfterSeconds: 0 };
+  const res = reserveRateLimit(key, maxAttempts, windowMs, nowMs);
+  return { allowed: res.allowed, retryAfterSeconds: res.retryAfterSeconds };
 }
 
 export function getClientIp(request: Request): string | null {

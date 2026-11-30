@@ -6,9 +6,9 @@ export async function register() {
     if (process.env.NODE_ENV === "production") {
       const { validateSecretConfig } = await import("@/lib/security/secret-crypto");
       validateSecretConfig();
-      if (process.env.TRUST_PROXY !== "true") {
-        console.warn(
-          "[security] TRUST_PROXY is not enabled in production; per-client IP rate limiting requires a trusted reverse proxy.",
+      if (process.env.TRUST_PROXY !== "true" && process.env.ALLOW_NO_TRUSTED_PROXY !== "true") {
+        throw new Error(
+          "TRUST_PROXY=true is required in production for per-client rate limiting. Set ALLOW_NO_TRUSTED_PROXY=true only for local evaluation.",
         );
       }
     }

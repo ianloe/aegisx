@@ -122,6 +122,18 @@ For production deployments, apply container resource limits in `docker-compose.o
 - `app`: `1.0` CPU, `512M` to `1G` RAM.
 - `db`: `1.0` to `2.0` CPU, `1G` to `2G` RAM, SSD-backed storage for `/var/lib/postgresql/data`.
 
+### Reverse Proxy & Rate Limiting (`TRUST_PROXY`)
+
+In production (`NODE_ENV=production`), AegisX refuses to start unless `TRUST_PROXY=true` is set, or `ALLOW_NO_TRUSTED_PROXY=true` is explicitly configured for local evaluation only.
+
+When `TRUST_PROXY=true`, your reverse proxy **must** overwrite `X-Real-IP` with the true client socket address rather than forwarding a client-supplied header:
+
+```nginx
+# Nginx example
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+```
+
 ---
 
 ## 5. Replacing Placeholder Framework Content
