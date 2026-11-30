@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ActionStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
-import { canAccessAssetForWrite, hasPermission } from "@/lib/rbac";
+import { canAccessAssetForRead, canAccessAssetForWrite, hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 
 export async function GET() {
@@ -12,13 +12,18 @@ export async function GET() {
 
   const actions = await prisma.action.findMany({
     include: {
-      asset: { select: { id: true, assetCode: true, name: true } },
+      asset: { select: { id: true, assetCode: true, name: true, ownerId: true, overseerId: true, businessUnitId: true } },
       owner: { select: { id: true, name: true, email: true } },
     },
     orderBy: { dueDate: "asc" },
   });
 
-  return NextResponse.json({ actions });
+  const scoped =
+    auth.session.role === "ASSET_OWNER"
+      ? actions.filter((a) => a.ownerId === auth.session.id || (a.asset && canAccessAssetForRead(auth.session, a.asset)))
+      : actions;
+
+  return NextResponse.json({ actions: scoped });
 }
 
 const createActionSchema = z.object({

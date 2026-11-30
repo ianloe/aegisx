@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
 
 const { mockSession, mockPrisma } = vi.hoisted(() => {
   const txMock = {
@@ -98,6 +99,7 @@ vi.mock("../governance/alerts", () => ({
 }));
 
 import { GET as getAdminConfig } from "../../app/api/admin/config/route";
+import { proxy } from "../../proxy";
 import { GET as exportAssets } from "../../app/api/assets/export/route";
 import { POST as postAsset } from "../../app/api/assets/route";
 import { PATCH as patchAsset } from "../../app/api/assets/[id]/route";
@@ -447,6 +449,44 @@ describe("Security Controls on API Routes", () => {
       businessUnitId: null,
     });
     const res = await exportAssets();
+    expect(res.status).toBe(403);
+  });
+
+  it("blocks ASSET_OWNER from accepting their own risk without aaef:signoff", async () => {
+    mockSession.mockResolvedValue({
+      id: "u-owner",
+      email: "owner@example.org",
+      name: "Owner",
+      role: "ASSET_OWNER",
+      businessUnitId: "bu-1",
+    });
+    mockPrisma.risk.findUnique.mockResolvedValue({
+      id: "risk-1",
+      status: "OPEN",
+      treatment: "MITIGATE",
+      residualLikelihood: 3,
+      residualImpact: 3,
+      asset: { id: "asset-1", ownerId: "u-owner", overseerId: null, businessUnitId: "bu-1" },
+    });
+
+    const res = await patchRisk(
+      new Request("http://localhost/api/risks", {
+        method: "PATCH",
+        body: JSON.stringify({ id: "risk-1", status: "ACCEPTED" }),
+      }),
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it("rejects cross-origin state-changing API requests in proxy", () => {
+    const req = new NextRequest("http://localhost:3000/api/assets", {
+      method: "POST",
+      headers: {
+        host: "localhost:3000",
+        origin: "https://evil.example",
+      },
+    });
+    const res = proxy(req);
     expect(res.status).toBe(403);
   });
 });

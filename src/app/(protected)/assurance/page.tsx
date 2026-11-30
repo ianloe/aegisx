@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/rbac";
+import { canAccessAssetForRead, hasPermission } from "@/lib/rbac";
 import { prisma } from "@/lib/prisma";
 import { convertCurrency } from "@/lib/governance/budget-and-gate";
 import { AssuranceClient } from "@/components/assurance/AssuranceClient";
@@ -57,6 +57,14 @@ export default async function AssurancePage() {
 
   const canWrite = hasPermission(session.role, "assets:write") || hasPermission(session.role, "admin:config");
   const canSignOff = hasPermission(session.role, "aaef:signoff") || hasPermission(session.role, "admin:config");
+  const scopedAssets = assets.filter((a) => canAccessAssetForRead(session, a));
+  const scopedAssetIds = new Set(scopedAssets.map((a) => a.id));
+  const scopedExceptions =
+    session.role === "ASSET_OWNER" ? exceptions.filter((ex) => !ex.assetId || scopedAssetIds.has(ex.assetId)) : exceptions;
+  const scopedIncidents =
+    session.role === "ASSET_OWNER" ? incidents.filter((inc) => scopedAssetIds.has(inc.assetId)) : incidents;
+  const scopedProtocolEvents =
+    session.role === "ASSET_OWNER" ? protocolEvents.filter((ev) => scopedAssetIds.has(ev.sourceAssetId)) : protocolEvents;
 
   return (
     <div className="space-y-6">
@@ -71,7 +79,7 @@ export default async function AssurancePage() {
         canWrite={canWrite}
         canSignOff={canSignOff}
         businessUnits={businessUnits.map((b) => b.name)}
-        initialAssets={assets.map((a) => {
+        initialAssets={scopedAssets.map((a) => {
           const quarterlySpend = a.costItems.reduce(
             (sum, c) => sum + convertCurrency(c.amount, c.currency, a.quarterlyBudgetCurrency),
             0,
@@ -99,7 +107,7 @@ export default async function AssurancePage() {
             })),
           };
         })}
-        initialProtocolEvents={protocolEvents.map((ev) => ({
+        initialProtocolEvents={scopedProtocolEvents.map((ev) => ({
           id: ev.id,
           protocol: ev.protocol,
           sourceAssetCode: ev.sourceAsset.assetCode,
@@ -112,7 +120,7 @@ export default async function AssurancePage() {
           violationReason: ev.violationReason,
           createdAt: ev.createdAt.toISOString(),
         }))}
-        initialExceptions={exceptions.map((ex) => ({
+        initialExceptions={scopedExceptions.map((ex) => ({
           ...ex,
           expiresAt: ex.expiresAt.toISOString(),
         }))}
@@ -120,7 +128,7 @@ export default async function AssurancePage() {
           ...att,
           attestedAt: att.attestedAt.toISOString(),
         }))}
-        initialIncidents={incidents.map((inc) => ({
+        initialIncidents={scopedIncidents.map((inc) => ({
           id: inc.id,
           incidentCode: inc.incidentCode,
           title: inc.title,

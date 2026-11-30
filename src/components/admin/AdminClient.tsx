@@ -728,8 +728,8 @@ export function AdminClient({
                   <Input
                     type="password"
                     required
-                    minLength={8}
-                    placeholder="Initial password (min 8 chars)"
+                    minLength={12}
+                    placeholder="Initial password (min 12 chars)"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                   />

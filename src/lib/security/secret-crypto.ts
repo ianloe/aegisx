@@ -2,28 +2,33 @@ import crypto from "crypto";
 
 const PREFIX = "enc:v1:";
 
+function getRawSecretMaterial(): string {
+  const encKey = process.env.ENCRYPTION_KEY?.trim();
+  if (encKey) {
+    if (process.env.NODE_ENV === "production" && (encKey.length < 32 || encKey.includes("CHANGE_ME"))) {
+      throw new Error("ENCRYPTION_KEY must be at least 32 characters and not a placeholder in production.");
+    }
+    return encKey;
+  }
+  const sessSecret = process.env.SESSION_SECRET?.trim();
+  if (sessSecret) {
+    if (process.env.NODE_ENV === "production" && (sessSecret.length < 32 || sessSecret.includes("CHANGE_ME"))) {
+      throw new Error("SESSION_SECRET must be at least 32 characters and not a placeholder in production.");
+    }
+    return sessSecret;
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("ENCRYPTION_KEY or SESSION_SECRET must be set in production.");
+  }
+  return "dev-only-insecure-session-secret-do-not-use-in-prod";
+}
+
 function getKey(): Buffer {
-  const raw =
-    process.env.ENCRYPTION_KEY ||
-    process.env.SESSION_SECRET ||
-    (process.env.NODE_ENV === "production"
-      ? (() => {
-          throw new Error("ENCRYPTION_KEY or SESSION_SECRET must be set in production.");
-        })()
-      : "dev-only-insecure-session-secret-do-not-use-in-prod");
-  return crypto.createHash("sha256").update(`aegis-secret-encryption-v1:${raw}`).digest();
+  return crypto.createHash("sha256").update(`aegis-secret-encryption-v1:${getRawSecretMaterial()}`).digest();
 }
 
 function getLegacyKey(): Buffer {
-  const raw =
-    process.env.ENCRYPTION_KEY ||
-    process.env.SESSION_SECRET ||
-    (process.env.NODE_ENV === "production"
-      ? (() => {
-          throw new Error("ENCRYPTION_KEY or SESSION_SECRET must be set in production.");
-        })()
-      : "dev-only-insecure-session-secret-do-not-use-in-prod");
-  return crypto.createHash("sha256").update(raw).digest();
+  return crypto.createHash("sha256").update(getRawSecretMaterial()).digest();
 }
 
 function decryptWithKey(rest: string, key: Buffer): string {

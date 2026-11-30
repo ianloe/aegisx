@@ -160,6 +160,7 @@ export async function PATCH(request: Request) {
   }
   const isClosingOrReducing =
     (parsed.data.status === "CLOSED" && before.status !== "CLOSED") ||
+    (parsed.data.status === "ACCEPTED" && before.status !== "ACCEPTED") ||
     (parsed.data.treatment === "ACCEPT" && before.treatment !== "ACCEPT") ||
     (parsed.data.residualLikelihood !== undefined && parsed.data.residualLikelihood < before.residualLikelihood) ||
     (parsed.data.residualImpact !== undefined && parsed.data.residualImpact < before.residualImpact);

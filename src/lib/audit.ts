@@ -108,46 +108,87 @@ export async function writeAuditLog(db: DbClient, input: AuditInput) {
   return appendAuditInTx(db as Prisma.TransactionClient, input);
 }
 
+function computeLegacy8715Hash(params: {
+  prevHash: string;
+  actorId: string | null;
+  actorEmail: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  beforeState: unknown;
+  afterState: unknown;
+}): string {
+  const canonical = JSON.stringify({
+    prevHash: params.prevHash,
+    actorId: params.actorId,
+    actorEmail: params.actorEmail,
+    action: params.action,
+    entityType: params.entityType,
+    entityId: params.entityId,
+    beforeState: params.beforeState ?? null,
+    afterState: params.afterState ?? null,
+  });
+  return crypto.createHash("sha256").update(canonical).digest("hex");
+}
+
 /**
- * Verifies the SHA-256 hash chain across stored audit log entries.
+ * Verifies the SHA-256 hash chain across all stored audit log entries (paginated).
  */
-export async function verifyAuditLogChain(db: PrismaClient, limit = 1000): Promise<{
+export async function verifyAuditLogChain(db: PrismaClient, batchSize = 1000): Promise<{
   valid: boolean;
   checked: number;
   brokenEntryId?: string;
 }> {
-  const newestFirst = await db.auditLogEntry.findMany({
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: limit,
-  });
-  const entries = newestFirst.reverse();
-
   let previousChainedHash: string | null = null;
   let checked = 0;
-  for (const entry of entries) {
-    if (!entry.entryHash) {
-      previousChainedHash = null;
-      continue;
-    }
-    checked++;
-    if (previousChainedHash !== null && entry.prevHash !== previousChainedHash) {
-      return { valid: false, checked, brokenEntryId: entry.id };
-    }
-    const recomputed = computeAuditEntryHash({
-      prevHash: entry.prevHash ?? "GENESIS",
-      actorId: entry.actorId,
-      actorEmail: entry.actorEmail,
-      action: entry.action,
-      entityType: entry.entityType,
-      entityId: entry.entityId,
-      beforeState: entry.beforeState,
-      afterState: entry.afterState,
-      createdAt: entry.createdAt,
+  let skip = 0;
+
+  while (true) {
+    const entries = await db.auditLogEntry.findMany({
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      skip,
+      take: batchSize,
     });
-    if (recomputed !== entry.entryHash) {
-      return { valid: false, checked, brokenEntryId: entry.id };
+    if (entries.length === 0) break;
+
+    for (const entry of entries) {
+      if (!entry.entryHash) {
+        previousChainedHash = null;
+        continue;
+      }
+      checked++;
+      if (previousChainedHash !== null && entry.prevHash !== previousChainedHash) {
+        return { valid: false, checked, brokenEntryId: entry.id };
+      }
+      const recomputedV2 = computeAuditEntryHash({
+        prevHash: entry.prevHash ?? "GENESIS",
+        actorId: entry.actorId,
+        actorEmail: entry.actorEmail,
+        action: entry.action,
+        entityType: entry.entityType,
+        entityId: entry.entityId,
+        beforeState: entry.beforeState,
+        afterState: entry.afterState,
+        createdAt: entry.createdAt,
+      });
+      const recomputedLegacy = computeLegacy8715Hash({
+        prevHash: entry.prevHash ?? "GENESIS",
+        actorId: entry.actorId,
+        actorEmail: entry.actorEmail,
+        action: entry.action,
+        entityType: entry.entityType,
+        entityId: entry.entityId,
+        beforeState: entry.beforeState,
+        afterState: entry.afterState,
+      });
+      if (recomputedV2 !== entry.entryHash && recomputedLegacy !== entry.entryHash) {
+        return { valid: false, checked, brokenEntryId: entry.id };
+      }
+      previousChainedHash = entry.entryHash;
     }
-    previousChainedHash = entry.entryHash;
+
+    if (entries.length < batchSize) break;
+    skip += entries.length;
   }
 
   return { valid: true, checked };

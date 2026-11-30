@@ -1,7 +1,7 @@
 import { RoleCode } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/rbac";
+import { canAccessAssetForRead, hasPermission } from "@/lib/rbac";
 import { RiskClient } from "@/components/risks/RiskClient";
 import { DEFAULT_RISK_APPETITE, RiskAppetiteThresholds } from "@/lib/governance/risk-scoring";
 
@@ -19,6 +19,9 @@ export default async function RisksPage() {
             id: true,
             assetCode: true,
             name: true,
+            ownerId: true,
+            overseerId: true,
+            businessUnitId: true,
             businessUnit: { select: { id: true, name: true } },
           },
         },
@@ -46,13 +49,13 @@ export default async function RisksPage() {
     }),
     prisma.incident.findMany({
       include: {
-        asset: { select: { id: true, assetCode: true, name: true } },
+        asset: { select: { id: true, assetCode: true, name: true, ownerId: true, overseerId: true, businessUnitId: true } },
         risk: { select: { id: true, riskCode: true, title: true } },
       },
       orderBy: { occurredAt: "desc" },
     }),
     prisma.aIAsset.findMany({
-      select: { id: true, assetCode: true, name: true },
+      select: { id: true, assetCode: true, name: true, ownerId: true, overseerId: true, businessUnitId: true },
       orderBy: { assetCode: "asc" },
     }),
     prisma.user.findMany({
@@ -68,16 +71,20 @@ export default async function RisksPage() {
     ...((appetiteCfg?.valueJson as unknown as Partial<RiskAppetiteThresholds>) ?? {}),
   };
 
+  const scopedRisks = risks.filter((r) => canAccessAssetForRead(session, r.asset));
+  const scopedIncidents = incidents.filter((inc) => canAccessAssetForRead(session, inc.asset));
+  const scopedAssets = assets.filter((a) => canAccessAssetForRead(session, a));
+
   return (
     <RiskClient
-      risks={risks.map((r) => ({ ...r, reviewDate: r.reviewDate.toISOString() }))}
+      risks={scopedRisks.map((r) => ({ ...r, reviewDate: r.reviewDate.toISOString() }))}
       controls={controls.map((c) => ({
         ...c,
         lastTestedAt: c.lastTestedAt ? c.lastTestedAt.toISOString() : null,
       }))}
       frameworks={frameworks}
-      incidents={incidents.map((inc) => ({ ...inc, occurredAt: inc.occurredAt.toISOString() }))}
-      assets={assets}
+      incidents={scopedIncidents.map((inc) => ({ ...inc, occurredAt: inc.occurredAt.toISOString() }))}
+      assets={scopedAssets}
       users={users}
       appetite={appetite}
       canWriteRisks={hasPermission(role, "risks:write")}
