@@ -194,5 +194,5 @@ export function evaluateScheduleStatus(
 }
 
 export function isHighSeverityBreach(severity: Severity): boolean {
-  return severity === "CRITICAL";
+  return severity === "CRITICAL" || severity === "HIGH";
 }

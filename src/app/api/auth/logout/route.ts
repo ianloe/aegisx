@@ -6,12 +6,18 @@ import { writeAuditLog } from "@/lib/audit";
 export async function POST() {
   const session = await getSession();
   if (session) {
-    await writeAuditLog(prisma, {
-      actorId: session.id,
-      actorEmail: session.email,
-      action: "LOGOUT",
-      entityType: "USER",
-      entityId: session.id,
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: session.id },
+        data: { sessionVersion: { increment: 1 } },
+      });
+      await writeAuditLog(tx, {
+        actorId: session.id,
+        actorEmail: session.email,
+        action: "LOGOUT",
+        entityType: "USER",
+        entityId: session.id,
+      });
     });
   }
   await clearSessionCookie();

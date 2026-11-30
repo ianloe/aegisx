@@ -205,7 +205,7 @@ export async function POST(request: Request) {
         name: data.name,
         version: data.version,
         provider: data.provider || null,
-        isApproved: data.isApproved,
+        isApproved: false,
         notes: data.notes || null,
       },
     });
@@ -348,6 +348,7 @@ export async function POST(request: Request) {
         allowedTools: data.allowedTools,
         riskTier: data.riskTier,
         requiresHitl: data.requiresHitl,
+        isApproved: false,
       },
       create: {
         assetId: data.assetId,
@@ -358,6 +359,7 @@ export async function POST(request: Request) {
         allowedTools: data.allowedTools,
         riskTier: data.riskTier,
         requiresHitl: data.requiresHitl,
+        isApproved: false,
       },
     });
     await writeAuditLog(prisma, {
@@ -381,6 +383,7 @@ export async function POST(request: Request) {
         allowedSkills: data.allowedSkills,
         maxHopDepth: data.maxHopDepth,
         allowPiiSharing: data.allowPiiSharing,
+        isApproved: false,
       },
       include: { targetAsset: { select: { assetCode: true, name: true } } },
     });
@@ -459,42 +462,116 @@ export async function PATCH(request: Request) {
   }
 
   if (parsed.data.action === "UPDATE_EXCEPTION_STATUS") {
-    const updated = await prisma.policyException.update({
-      where: { id: parsed.data.id },
-      data: { status: parsed.data.status },
-      include: { asset: { select: { id: true, assetCode: true, name: true } } },
+    const { id, status } = parsed.data;
+    const before = await prisma.policyException.findUnique({ where: { id } });
+    if (!before) return NextResponse.json({ error: "Policy exception not found" }, { status: 404 });
+    const updated = await prisma.$transaction(async (tx) => {
+      const ex = await tx.policyException.update({
+        where: { id },
+        data: { status },
+        include: { asset: { select: { id: true, assetCode: true, name: true } } },
+      });
+      await writeAuditLog(tx, {
+        actorId: session.id,
+        actorEmail: session.email,
+        action: "UPDATE_POLICY_EXCEPTION_STATUS",
+        entityType: "POLICY_EXCEPTION",
+        entityId: ex.id,
+        beforeState: { status: before.status },
+        afterState: { status: ex.status },
+      });
+      return ex;
     });
     return NextResponse.json({ exception: updated });
   }
 
   if (parsed.data.action === "TOGGLE_BOM_APPROVAL") {
-    const updated = await prisma.aiBomComponent.update({
-      where: { id: parsed.data.id },
-      data: { isApproved: parsed.data.isApproved },
+    const { id, isApproved } = parsed.data;
+    const before = await prisma.aiBomComponent.findUnique({ where: { id } });
+    if (!before) return NextResponse.json({ error: "BOM component not found" }, { status: 404 });
+    const updated = await prisma.$transaction(async (tx) => {
+      const comp = await tx.aiBomComponent.update({
+        where: { id },
+        data: { isApproved },
+      });
+      await writeAuditLog(tx, {
+        actorId: session.id,
+        actorEmail: session.email,
+        action: "TOGGLE_BOM_APPROVAL",
+        entityType: "AI_BOM_COMPONENT",
+        entityId: comp.id,
+        beforeState: { isApproved: before.isApproved },
+        afterState: { isApproved: comp.isApproved, name: comp.name },
+      });
+      return comp;
     });
     return NextResponse.json({ component: updated });
   }
 
   if (parsed.data.action === "TOGGLE_MCP_APPROVAL") {
-    const updated = await prisma.mcpServerPolicy.update({
-      where: { id: parsed.data.id },
-      data: { isApproved: parsed.data.isApproved },
+    const { id, isApproved } = parsed.data;
+    const before = await prisma.mcpServerPolicy.findUnique({ where: { id } });
+    if (!before) return NextResponse.json({ error: "MCP policy not found" }, { status: 404 });
+    const updated = await prisma.$transaction(async (tx) => {
+      const policy = await tx.mcpServerPolicy.update({
+        where: { id },
+        data: { isApproved },
+      });
+      await writeAuditLog(tx, {
+        actorId: session.id,
+        actorEmail: session.email,
+        action: "TOGGLE_MCP_APPROVAL",
+        entityType: "MCP_SERVER_POLICY",
+        entityId: policy.id,
+        beforeState: { isApproved: before.isApproved },
+        afterState: { isApproved: policy.isApproved, serverName: policy.serverName },
+      });
+      return policy;
     });
     return NextResponse.json({ mcpPolicy: updated });
   }
 
   if (parsed.data.action === "TOGGLE_A2A_APPROVAL") {
-    const updated = await prisma.a2aPeerLink.update({
-      where: { id: parsed.data.id },
-      data: { isApproved: parsed.data.isApproved },
+    const { id, isApproved } = parsed.data;
+    const before = await prisma.a2aPeerLink.findUnique({ where: { id } });
+    if (!before) return NextResponse.json({ error: "A2A peer link not found" }, { status: 404 });
+    const updated = await prisma.$transaction(async (tx) => {
+      const link = await tx.a2aPeerLink.update({
+        where: { id },
+        data: { isApproved },
+      });
+      await writeAuditLog(tx, {
+        actorId: session.id,
+        actorEmail: session.email,
+        action: "TOGGLE_A2A_APPROVAL",
+        entityType: "A2A_PEER_LINK",
+        entityId: link.id,
+        beforeState: { isApproved: before.isApproved },
+        afterState: { isApproved: link.isApproved, targetName: link.targetName },
+      });
+      return link;
     });
     return NextResponse.json({ a2aLink: updated });
   }
 
-  const updated = await prisma.incident.update({
-    where: { id: parsed.data.id },
-    data: { reportedToRegulatorAt: new Date() },
-    include: { asset: { select: { assetCode: true, name: true } } },
+  const beforeInc = await prisma.incident.findUnique({ where: { id: parsed.data.id } });
+  if (!beforeInc) return NextResponse.json({ error: "Incident not found" }, { status: 404 });
+  const updated = await prisma.$transaction(async (tx) => {
+    const inc = await tx.incident.update({
+      where: { id: parsed.data.id },
+      data: { reportedToRegulatorAt: new Date() },
+      include: { asset: { select: { assetCode: true, name: true } } },
+    });
+    await writeAuditLog(tx, {
+      actorId: session.id,
+      actorEmail: session.email,
+      action: "MARK_INCIDENT_REPORTED",
+      entityType: "INCIDENT",
+      entityId: inc.id,
+      beforeState: { reportedToRegulatorAt: beforeInc.reportedToRegulatorAt },
+      afterState: { reportedToRegulatorAt: inc.reportedToRegulatorAt, incidentCode: inc.incidentCode },
+    });
+    return inc;
   });
   return NextResponse.json({ incident: updated });
 }

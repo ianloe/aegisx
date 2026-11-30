@@ -8,6 +8,7 @@ export interface AuthenticatedUser {
   name: string;
   role: RoleCode;
   businessUnitId: string | null;
+  sessionVersion?: number;
 }
 
 /**
@@ -39,6 +40,7 @@ export class LocalPasswordAuthProvider implements AuthProvider {
       name: user.name,
       role: user.role.code,
       businessUnitId: user.businessUnitId,
+      sessionVersion: user.sessionVersion,
     };
   }
 }

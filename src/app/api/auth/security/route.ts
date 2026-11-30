@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import QRCode from "qrcode";
@@ -7,6 +8,7 @@ import { writeAuditLog } from "@/lib/audit";
 import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from "@/lib/auth/mfa";
 import { generateWebAuthnChallenge, getRpInfo } from "@/lib/auth/passkey";
 import { checkRateLimit } from "@/lib/auth/rate-limit";
+import { decryptSecret, encryptSecret } from "@/lib/security/secret-crypto";
 
 export async function GET() {
   const session = await getSession();
@@ -31,7 +33,12 @@ export async function GET() {
 
 const postSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("SETUP_MFA") }),
-  z.object({ action: z.literal("ENABLE_MFA"), secret: z.string().min(16), code: z.string().min(6) }),
+  z.object({
+    action: z.literal("ENABLE_MFA"),
+    secret: z.string().min(16),
+    code: z.string().min(6),
+    currentMfaCode: z.string().min(6).optional(),
+  }),
   z.object({ action: z.literal("DISABLE_MFA"), code: z.string().min(6) }),
   z.object({ action: z.literal("PASSKEY_REGISTER_OPTIONS") }),
   z.object({
@@ -71,12 +78,24 @@ export async function POST(request: Request) {
         { status: 429 },
       );
     }
+    const existingUser = await prisma.user.findUnique({
+      where: { id: session.id },
+      select: { mfaEnabled: true, mfaSecret: true },
+    });
+    if (existingUser?.mfaEnabled && existingUser.mfaSecret) {
+      if (!data.currentMfaCode || !verifyTotpCode(decryptSecret(existingUser.mfaSecret), data.currentMfaCode)) {
+        return NextResponse.json(
+          { error: "Current 6-digit authenticator code is required to replace an active MFA secret." },
+          { status: 400 },
+        );
+      }
+    }
     if (!verifyTotpCode(data.secret, data.code)) {
       return NextResponse.json({ error: "Invalid 6-digit authenticator code." }, { status: 400 });
     }
     await prisma.user.update({
       where: { id: session.id },
-      data: { mfaEnabled: true, mfaSecret: data.secret },
+      data: { mfaEnabled: true, mfaSecret: encryptSecret(data.secret) },
     });
     await writeAuditLog(prisma, {
       actorId: session.id,
@@ -100,7 +119,7 @@ export async function POST(request: Request) {
       where: { id: session.id },
       select: { mfaSecret: true },
     });
-    if (!user?.mfaSecret || !verifyTotpCode(user.mfaSecret, data.code)) {
+    if (!user?.mfaSecret || !verifyTotpCode(decryptSecret(user.mfaSecret), data.code)) {
       return NextResponse.json({ error: "Invalid 6-digit authenticator code." }, { status: 400 });
     }
     await prisma.user.update({
@@ -145,6 +164,26 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Passkey registration challenge expired." }, { status: 400 });
   }
 
+  try {
+    const keyObj = crypto.createPublicKey({
+      key: Buffer.from(data.publicKeySpki, "base64"),
+      format: "der",
+      type: "spki",
+    });
+    if (keyObj.asymmetricKeyType !== "ec" && keyObj.asymmetricKeyType !== "rsa") {
+      return NextResponse.json({ error: "Unsupported passkey public key algorithm." }, { status: 400 });
+    }
+  } catch {
+    return NextResponse.json({ error: "Invalid passkey SPKI public key." }, { status: 400 });
+  }
+
+  const existingCred = await prisma.webAuthnCredential.findUnique({
+    where: { credentialId: data.credentialId },
+  });
+  if (existingCred) {
+    return NextResponse.json({ error: "This passkey credential is already registered." }, { status: 409 });
+  }
+
   await prisma.authChallenge.delete({ where: { id: ch.id } });
   const cred = await prisma.webAuthnCredential.create({
     data: {
@@ -176,8 +215,23 @@ export async function DELETE(request: Request) {
   const id = url.searchParams.get("id");
   if (!id) return NextResponse.json({ error: "Passkey id required" }, { status: 400 });
 
-  await prisma.webAuthnCredential.deleteMany({
+  const existing = await prisma.webAuthnCredential.findFirst({
     where: { id, userId: session.id },
+  });
+  if (!existing) {
+    return NextResponse.json({ error: "Passkey not found." }, { status: 404 });
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.webAuthnCredential.delete({ where: { id: existing.id } });
+    await writeAuditLog(tx, {
+      actorId: session.id,
+      actorEmail: session.email,
+      action: "USER_PASSKEY_REMOVED",
+      entityType: "USER",
+      entityId: session.id,
+      beforeState: { deviceName: existing.deviceName, credentialId: existing.credentialId },
+    });
   });
 
   return NextResponse.json({ deleted: true });

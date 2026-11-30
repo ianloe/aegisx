@@ -11,6 +11,7 @@ const SESSION_MAX_AGE_SECONDS = 60 * 60 * 12; // 12 hours
 
 export interface SessionPayload extends AuthenticatedUser {
   exp: number;
+  sessionVersion?: number;
 }
 
 function getSecret(): string {
@@ -75,7 +76,7 @@ export async function getSession(): Promise<SessionPayload | null> {
   const decoded = decodeSession(token);
   if (!decoded) return null;
 
-  // Verify the user is still active and reflect any role or BU changes immediately
+  // Verify the user is still active and reflect any role, BU, or sessionVersion changes immediately
   const dbUser = await prisma.user.findUnique({
     where: { id: decoded.id },
     select: {
@@ -83,10 +84,17 @@ export async function getSession(): Promise<SessionPayload | null> {
       email: true,
       name: true,
       businessUnitId: true,
+      sessionVersion: true,
       role: { select: { code: true } },
     },
   });
   if (!dbUser || !dbUser.isActive) {
+    return null;
+  }
+  if (
+    typeof decoded.sessionVersion === "number" &&
+    decoded.sessionVersion !== dbUser.sessionVersion
+  ) {
     return null;
   }
 
@@ -96,6 +104,7 @@ export async function getSession(): Promise<SessionPayload | null> {
     name: dbUser.name,
     role: dbUser.role.code,
     businessUnitId: dbUser.businessUnitId,
+    sessionVersion: dbUser.sessionVersion,
     exp: decoded.exp,
   };
 }

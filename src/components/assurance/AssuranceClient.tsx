@@ -191,7 +191,7 @@ export function AssuranceClient({
   const [exJust, setExJust] = useState("");
   const [exCtrl, setExCtrl] = useState("");
   const [exExpires, setExExpires] = useState(
-    new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+    () => new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
   );
 
   const [attName, setAttName] = useState("");
@@ -392,7 +392,7 @@ export function AssuranceClient({
                 )}
               </div>
               <pre className="rounded-md bg-surface-muted p-2.5 font-mono text-[11px] overflow-x-auto select-all">
-                {`curl -H "Authorization: Bearer agx_live_YOUR_TOKEN" \\\n  http://localhost:3000/api/assets/${selectedAsset.assetCode}/gate`}
+                {`curl -H "Authorization: Bearer aegis_YOUR_TOKEN" \\\n  http://localhost:3000/api/assets/${selectedAsset.assetCode}/gate`}
               </pre>
             </CardContent>
           </Card>
@@ -1166,7 +1166,7 @@ export function AssuranceClient({
               </CardHeader>
               <CardContent>
                 <pre className="rounded-md bg-surface-muted p-2.5 font-mono text-[11px] overflow-x-auto select-all">
-                  {`curl -X POST http://localhost:3000/api/telemetry/mcp-a2a \\\n  -H "Authorization: Bearer agx_live_YOUR_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "protocol": "MCP",\n    "assetCode": "${selectedAsset.assetCode}",\n    "targetName": "postgres-mcp",\n    "operation": "read_query",\n    "hopDepth": 1,\n    "traceId": "trace-abc-123"\n  }'`}
+                  {`curl -X POST http://localhost:3000/api/telemetry/mcp-a2a \\\n  -H "Authorization: Bearer aegis_YOUR_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '{\n    "protocol": "MCP",\n    "assetCode": "${selectedAsset.assetCode}",\n    "targetName": "postgres-mcp",\n    "operation": "read_query",\n    "hopDepth": 1,\n    "traceId": "trace-abc-123"\n  }'`}
                 </pre>
               </CardContent>
             </Card>

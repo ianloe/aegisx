@@ -47,8 +47,9 @@ export async function POST(request: Request) {
   }
 
   const data = parsed.data;
-  const count = await prisma.incident.count();
-  const incidentCode = `INC-${String(count + 1).padStart(3, "0")}`;
+  const seqRows = await prisma.$queryRaw<Array<{ n: number }>>`SELECT nextval('incident_code_seq')::int AS n`;
+  const nextNum = seqRows[0]?.n ?? 1;
+  const incidentCode = `INC-${String(nextNum).padStart(3, "0")}`;
 
   const created = await prisma.$transaction(async (tx) => {
     const inc = await tx.incident.create({

@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSsoConfig } from "@/lib/auth/sso";
+import { getRpInfo } from "@/lib/auth/passkey";
 
 export async function GET(request: Request) {
   const sso = getSsoConfig();
@@ -23,10 +24,29 @@ export async function GET(request: Request) {
         expiresAt: new Date(Date.now() + 5 * 60 * 1000),
       },
     });
-    const authorizeUrl = new URL("/authorize", sso.issuerUrl);
+
+    const issuerBase = sso.issuerUrl.replace(/\/+$/, "");
+    let authorizeEndpoint = `${issuerBase}/authorize`;
+    try {
+      const discoveryRes = await fetch(`${issuerBase}/.well-known/openid-configuration`, {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (discoveryRes.ok) {
+        const discovery = (await discoveryRes.json()) as { authorization_endpoint?: string };
+        if (discovery.authorization_endpoint) {
+          authorizeEndpoint = discovery.authorization_endpoint;
+        }
+      }
+    } catch {
+      // Fall back to issuerBase + /authorize preserving issuer path
+    }
+
+    const { origin } = getRpInfo(request);
+    const authorizeUrl = new URL(authorizeEndpoint);
     authorizeUrl.searchParams.set("client_id", sso.clientId);
     authorizeUrl.searchParams.set("response_type", "code");
     authorizeUrl.searchParams.set("scope", "openid email profile");
+    authorizeUrl.searchParams.set("redirect_uri", `${origin}/api/auth/sso/callback`);
     authorizeUrl.searchParams.set("state", state);
     return NextResponse.redirect(authorizeUrl.toString());
   }

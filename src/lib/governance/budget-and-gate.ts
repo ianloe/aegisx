@@ -1,12 +1,13 @@
 import { Currency, Prisma, RuntimeGateStatus, Severity } from "@prisma/client";
-import { dispatchAlert } from "./alerts";
+import type { DispatchAlertInput } from "./alerts";
+import { DEFAULT_FINANCIAL_CONFIG } from "./roi-engine";
 
-const USD_TO_SGD = 1.35;
+const USD_TO_SGD = DEFAULT_FINANCIAL_CONFIG.usdToSgdRate;
 
-export function convertCurrency(amount: number, from: Currency, to: Currency): number {
+export function convertCurrency(amount: number, from: Currency, to: Currency, usdToSgd = USD_TO_SGD): number {
   if (from === to) return amount;
-  if (from === "USD" && to === "SGD") return amount * USD_TO_SGD;
-  if (from === "SGD" && to === "USD") return amount / USD_TO_SGD;
+  if (from === "USD" && to === "SGD") return amount * usdToSgd;
+  if (from === "SGD" && to === "USD") return amount / usdToSgd;
   return amount;
 }
 
@@ -30,7 +31,7 @@ export async function checkQuarterlyBudgetAndAlert(
     quarterlyBudgetAmount: number | null;
     quarterlyBudgetCurrency: Currency;
   },
-): Promise<{ spent: number; utilizationPct: number | null }> {
+): Promise<{ spent: number; utilizationPct: number | null; alertPayload: DispatchAlertInput | null }> {
   const costs = await tx.costItem.findMany({
     where: { assetId: params.assetId, quarter: params.quarter },
     select: { amount: true, currency: true },
@@ -42,13 +43,14 @@ export async function checkQuarterlyBudgetAndAlert(
   );
 
   if (!params.quarterlyBudgetAmount || params.quarterlyBudgetAmount <= 0) {
-    return { spent, utilizationPct: null };
+    return { spent, utilizationPct: null, alertPayload: null };
   }
 
   const utilizationPct = (spent / params.quarterlyBudgetAmount) * 100;
+  let alertPayload: DispatchAlertInput | null = null;
   if (utilizationPct >= 80) {
     const exceeded = utilizationPct >= 100;
-    await dispatchAlert(tx, {
+    alertPayload = {
       eventType: "BUDGET_ALERT",
       title: exceeded
         ? `Budget Exceeded on ${params.assetCode} (${params.quarter})`
@@ -57,8 +59,8 @@ export async function checkQuarterlyBudgetAndAlert(
       severity: exceeded ? "CRITICAL" : "WARNING",
       entityType: "AI_ASSET",
       entityId: params.assetId,
-    });
+    };
   }
 
-  return { spent, utilizationPct };
+  return { spent, utilizationPct, alertPayload };
 }

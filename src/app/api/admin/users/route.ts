@@ -118,6 +118,11 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "User not found." }, { status: 404 });
   }
 
+  const shouldRevokeSessions =
+    Boolean(parsed.data.password) ||
+    parsed.data.isActive === false ||
+    (parsed.data.roleId !== undefined && parsed.data.roleId !== before.roleId);
+
   const updated = await prisma.$transaction(async (tx) => {
     const u = await tx.user.update({
       where: { id: parsed.data.id },
@@ -126,6 +131,7 @@ export async function PATCH(request: Request) {
         isActive: parsed.data.isActive ?? before.isActive,
         businessUnitId: parsed.data.businessUnitId !== undefined ? parsed.data.businessUnitId : before.businessUnitId,
         ...(parsed.data.password ? { passwordHash: hashPassword(parsed.data.password) } : {}),
+        ...(shouldRevokeSessions ? { sessionVersion: { increment: 1 } } : {}),
       },
       select: {
         id: true,

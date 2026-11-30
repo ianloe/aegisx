@@ -8,6 +8,7 @@ import {
 } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { canAccessAssetForWrite } from "@/lib/rbac";
 import { parseCsv } from "@/lib/csv";
 import { writeAuditLog } from "@/lib/audit";
 
@@ -21,7 +22,13 @@ export async function POST(request: Request) {
   const auth = await requireApiSession("assets:write");
   if (auth.error) return auth.error;
 
-  const body = await request.json();
+  let body: { csv?: unknown; dryRun?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+  }
+
   const csvText = String(body.csv || "");
   const dryRun = Boolean(body.dryRun);
 
@@ -40,12 +47,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "CSV import is limited to 5,000 rows per request." }, { status: 400 });
   }
 
-  const [businessUnits, users] = await Promise.all([
+  const [businessUnits, users, existingAssets] = await Promise.all([
     prisma.businessUnit.findMany(),
     prisma.user.findMany({ select: { id: true, email: true } }),
+    prisma.aIAsset.findMany(),
   ]);
   const buByCode = new Map(businessUnits.map((b) => [b.code.toUpperCase(), b]));
   const userByEmail = new Map(users.map((u) => [u.email.toLowerCase(), u.id]));
+  const existingByCode = new Map(existingAssets.map((a) => [a.assetCode, a]));
 
   const errors: Array<{ row: number; message: string }> = [];
   const validRows: Array<{
@@ -65,40 +74,79 @@ export async function POST(request: Request) {
     sourcingType: SourcingType;
     vendorName: string | null;
     isAgent: boolean;
+    hasOwnerCol: boolean;
+    hasOverseerCol: boolean;
+    hasEscalationCol: boolean;
+    hasVendorCol: boolean;
+    hasDescriptionCol: boolean;
+    hasCountryCol: boolean;
+    hasJurisdictionsCol: boolean;
+    hasIsAgentCol: boolean;
   }> = [];
 
   rows.forEach((r, idx) => {
     const rowNum = idx + 2;
     const assetCode = r.assetCode?.trim();
     const name = r.name?.trim();
-    const description = r.description?.trim() || name;
-    const bu = buByCode.get((r.businessUnitCode || "").trim().toUpperCase());
+    const existing = assetCode ? existingByCode.get(assetCode) : undefined;
 
     if (!assetCode || !name) {
       errors.push({ row: rowNum, message: "assetCode and name are required." });
       return;
     }
+
+    if (existing && !canAccessAssetForWrite(auth.session, existing)) {
+      errors.push({
+        row: rowNum,
+        message: `Forbidden: you do not own or belong to the business unit for existing asset "${assetCode}".`,
+      });
+      return;
+    }
+
+    const buCodeRaw = (r.businessUnitCode || "").trim().toUpperCase();
+    const bu = buCodeRaw ? buByCode.get(buCodeRaw) : existing ? businessUnits.find((b) => b.id === existing.businessUnitId) : undefined;
     if (!bu) {
       errors.push({ row: rowNum, message: `Unknown businessUnitCode: ${r.businessUnitCode || "(empty)"}` });
       return;
     }
 
-    const assetType = (r.assetType?.trim().toUpperCase() || "COPILOT") as AssetType;
-    const lifecycleStage = (r.lifecycleStage?.trim().toUpperCase() || "IDEA") as LifecycleStage;
-    const autonomyLevel = (r.autonomyLevel?.trim().toUpperCase() || "ASSISTIVE") as AutonomyLevel;
-    const dataSensitivity = (r.dataSensitivity?.trim().toUpperCase() || "INTERNAL") as DataSensitivity;
-    const sourcingType = (r.sourcingType?.trim().toUpperCase() || "IN_HOUSE") as SourcingType;
+    const rawLifecycle = r.lifecycleStage?.trim().toUpperCase();
+    const rawAutonomy = r.autonomyLevel?.trim().toUpperCase();
+
+    if (rawLifecycle && !VALID_LIFECYCLE.has(rawLifecycle as LifecycleStage)) {
+      errors.push({ row: rowNum, message: `Invalid lifecycleStage: ${rawLifecycle}` });
+      return;
+    }
+    if (rawAutonomy && !VALID_AUTONOMY.has(rawAutonomy as AutonomyLevel)) {
+      errors.push({ row: rowNum, message: `Invalid autonomyLevel: ${rawAutonomy}` });
+      return;
+    }
+
+    if (existing) {
+      if (rawLifecycle && rawLifecycle !== existing.lifecycleStage) {
+        errors.push({
+          row: rowNum,
+          message: `Cannot change lifecycleStage on existing asset "${assetCode}" via CSV import; use a Stage-Gate request.`,
+        });
+        return;
+      }
+      if (rawAutonomy && rawAutonomy !== existing.autonomyLevel) {
+        errors.push({
+          row: rowNum,
+          message: `Cannot change autonomyLevel on existing asset "${assetCode}" via CSV import; use a Stage-Gate request.`,
+        });
+        return;
+      }
+    }
+
+    const assetType = (r.assetType?.trim().toUpperCase() || existing?.assetType || "COPILOT") as AssetType;
+    const lifecycleStage = (rawLifecycle || existing?.lifecycleStage || "IDEA") as LifecycleStage;
+    const autonomyLevel = (rawAutonomy || existing?.autonomyLevel || "ASSISTIVE") as AutonomyLevel;
+    const dataSensitivity = (r.dataSensitivity?.trim().toUpperCase() || existing?.dataSensitivity || "INTERNAL") as DataSensitivity;
+    const sourcingType = (r.sourcingType?.trim().toUpperCase() || existing?.sourcingType || "IN_HOUSE") as SourcingType;
 
     if (!VALID_TYPES.has(assetType)) {
       errors.push({ row: rowNum, message: `Invalid assetType: ${assetType}` });
-      return;
-    }
-    if (!VALID_LIFECYCLE.has(lifecycleStage)) {
-      errors.push({ row: rowNum, message: `Invalid lifecycleStage: ${lifecycleStage}` });
-      return;
-    }
-    if (!VALID_AUTONOMY.has(autonomyLevel)) {
-      errors.push({ row: rowNum, message: `Invalid autonomyLevel: ${autonomyLevel}` });
       return;
     }
     if (!VALID_SENSITIVITY.has(dataSensitivity)) {
@@ -110,23 +158,42 @@ export async function POST(request: Request) {
       return;
     }
 
+    const hasOwnerCol = Boolean(r.ownerEmail?.trim());
+    const hasOverseerCol = Boolean(r.overseerEmail?.trim());
+    const hasEscalationCol = Boolean(r.escalationPath?.trim());
+    const hasVendorCol = Boolean(r.vendorName?.trim());
+    const hasDescriptionCol = Boolean(r.description?.trim());
+    const hasCountryCol = Boolean(r.country?.trim());
+    const hasJurisdictionsCol = Boolean(r.jurisdictions?.trim());
+    const hasIsAgentCol = Boolean(r.isAgent?.trim());
+
     validRows.push({
       assetCode,
       name,
-      description,
+      description: r.description?.trim() || existing?.description || name,
       assetType,
       businessUnitId: bu.id,
-      country: r.country?.trim() || bu.country,
-      ownerId: r.ownerEmail ? userByEmail.get(r.ownerEmail.trim().toLowerCase()) ?? null : null,
-      overseerId: r.overseerEmail ? userByEmail.get(r.overseerEmail.trim().toLowerCase()) ?? null : null,
-      escalationPath: r.escalationPath?.trim() || null,
+      country: r.country?.trim() || existing?.country || bu.country,
+      ownerId: hasOwnerCol ? userByEmail.get(r.ownerEmail.trim().toLowerCase()) ?? existing?.ownerId ?? null : existing?.ownerId ?? null,
+      overseerId: hasOverseerCol ? userByEmail.get(r.overseerEmail.trim().toLowerCase()) ?? existing?.overseerId ?? null : existing?.overseerId ?? null,
+      escalationPath: hasEscalationCol ? r.escalationPath.trim() : existing?.escalationPath ?? null,
       lifecycleStage,
       autonomyLevel,
       dataSensitivity,
-      jurisdictions: r.jurisdictions ? r.jurisdictions.split(";").map((s) => s.trim()).filter(Boolean) : [bu.country],
+      jurisdictions: hasJurisdictionsCol
+        ? r.jurisdictions.split(";").map((s) => s.trim()).filter(Boolean)
+        : existing?.jurisdictions ?? [bu.country],
       sourcingType,
-      vendorName: sourcingType === "VENDOR" ? r.vendorName?.trim() || null : null,
-      isAgent: r.isAgent?.trim().toLowerCase() === "true",
+      vendorName: sourcingType === "VENDOR" ? (hasVendorCol ? r.vendorName.trim() : existing?.vendorName ?? null) : null,
+      isAgent: hasIsAgentCol ? r.isAgent.trim().toLowerCase() === "true" : existing?.isAgent ?? false,
+      hasOwnerCol,
+      hasOverseerCol,
+      hasEscalationCol,
+      hasVendorCol,
+      hasDescriptionCol,
+      hasCountryCol,
+      hasJurisdictionsCol,
+      hasIsAgentCol,
     });
   });
 
@@ -146,27 +213,48 @@ export async function POST(request: Request) {
 
   const importedCount = await prisma.$transaction(async (tx) => {
     for (const item of validRows) {
-      await tx.aIAsset.upsert({
-        where: { assetCode: item.assetCode },
-        update: {
-          name: item.name,
-          description: item.description,
-          assetType: item.assetType,
-          businessUnitId: item.businessUnitId,
-          country: item.country,
-          ownerId: item.ownerId,
-          overseerId: item.overseerId,
-          escalationPath: item.escalationPath,
-          lifecycleStage: item.lifecycleStage,
-          autonomyLevel: item.autonomyLevel,
-          dataSensitivity: item.dataSensitivity,
-          jurisdictions: item.jurisdictions,
-          sourcingType: item.sourcingType,
-          vendorName: item.vendorName,
-          isAgent: item.isAgent,
-        },
-        create: item,
-      });
+      const existing = existingByCode.get(item.assetCode);
+      if (existing) {
+        await tx.aIAsset.update({
+          where: { assetCode: item.assetCode },
+          data: {
+            name: item.name,
+            ...(item.hasDescriptionCol ? { description: item.description } : {}),
+            assetType: item.assetType,
+            businessUnitId: item.businessUnitId,
+            ...(item.hasCountryCol ? { country: item.country } : {}),
+            ...(item.hasOwnerCol ? { ownerId: item.ownerId } : {}),
+            ...(item.hasOverseerCol ? { overseerId: item.overseerId } : {}),
+            ...(item.hasEscalationCol ? { escalationPath: item.escalationPath } : {}),
+            dataSensitivity: item.dataSensitivity,
+            ...(item.hasJurisdictionsCol ? { jurisdictions: item.jurisdictions } : {}),
+            sourcingType: item.sourcingType,
+            ...(item.hasVendorCol ? { vendorName: item.vendorName } : {}),
+            ...(item.hasIsAgentCol ? { isAgent: item.isAgent } : {}),
+          },
+        });
+      } else {
+        await tx.aIAsset.create({
+          data: {
+            assetCode: item.assetCode,
+            name: item.name,
+            description: item.description,
+            assetType: item.assetType,
+            businessUnitId: item.businessUnitId,
+            country: item.country,
+            ownerId: item.ownerId,
+            overseerId: item.overseerId,
+            escalationPath: item.escalationPath,
+            lifecycleStage: item.lifecycleStage,
+            autonomyLevel: item.autonomyLevel,
+            dataSensitivity: item.dataSensitivity,
+            jurisdictions: item.jurisdictions,
+            sourcingType: item.sourcingType,
+            vendorName: item.vendorName,
+            isAgent: item.isAgent,
+          },
+        });
+      }
     }
     await writeAuditLog(tx, {
       actorId: auth.session.id,

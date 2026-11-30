@@ -90,6 +90,7 @@ export async function POST(request: Request) {
     name: cred.user.name,
     role: cred.user.role.code,
     businessUnitId: cred.user.businessUnitId,
+    sessionVersion: cred.user.sessionVersion,
   };
 
   await setSessionCookie(sessionUser);

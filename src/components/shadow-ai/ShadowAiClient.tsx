@@ -142,7 +142,7 @@ export function ShadowAiClient({ initialCandidates, canTriage, canSimulate }: Pr
   }
 
   const discoveryCurl = `curl -X POST http://localhost:3000/api/discovery/ingest \\
-  -H "Authorization: Bearer agx_live_YOUR_TOKEN" \\
+  -H "Authorization: Bearer aegis_YOUR_TOKEN" \\
   -H "Content-Type: application/json" \\
   -d '{
     "events": [
@@ -364,7 +364,7 @@ export function ShadowAiClient({ initialCandidates, canTriage, canSimulate }: Pr
             <CardTitle>SASE / DNS / IdP Feed Integration</CardTitle>
             <CardDescription>
               Forward aggregated events from Zscaler, Netskope, Cloudflare Gateway, Cisco Umbrella, or your SIEM using a{" "}
-              <code>Bearer agx_live_...</code> key from <Link href="/integrations" className="underline">API &amp; Integrations</Link>.
+              <code>Bearer aegis_...</code> key from <Link href="/integrations" className="underline">API &amp; Integrations</Link>.
             </CardDescription>
           </CardHeader>
           <CardContent>

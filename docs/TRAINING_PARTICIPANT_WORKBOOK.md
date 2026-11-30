@@ -11,7 +11,7 @@
 | **Executive / Board** | `/`, `/roi`, `/compliance` | Review portfolio posture, Measured vs Assumed ROI, AI Executive Briefings, and export A4 PDF Board Packs. |
 | **Governance Office / Assessor** | `/queue`, `/frame`, `/aaef`, `/risks`, `/shadow-ai`, `/assurance`, `/vendors` | Conduct FRAME & AAEF assessments, approve stage-gates, triage Shadow AI, grant time-bound waivers, and enforce runtime gates. |
 | **Asset Owner / Engineering** | `/assets`, `/assurance`, `/integrations`, `/evidence` | Register AI systems, maintain AI-BOM & MCP/A2A policies, stream PydanticAI/OTLP/gateway telemetry, and close remediation actions. |
-| **Administrator / SecOps** | `/admin`, `/integrations`, `/shadow-ai`, `/audit` | Configure rubrics, risk appetite, Business Units, Users, `agx_live_...` API keys, Slack/Teams/Telegram alerts, and BYO-AI LLM providers. |
+| **Administrator / SecOps** | `/admin`, `/integrations`, `/shadow-ai`, `/audit` | Configure rubrics, risk appetite, Business Units, Users, `aegis_...` API keys, Slack/Teams/Telegram alerts, and BYO-AI LLM providers. |
 | **Auditor** | `/audit`, `/evidence`, `/compliance` | Inspect tamper-evident before/after audit trails and regulatory evidence readiness (read-only). |
 
 ---
@@ -78,7 +78,7 @@
 3. Switch to the **MCP & A2A Graph** tab:
    - Add an MCP policy: Server Name `postgres-mcp`, Allowed Tools `read_query, list_tables`, Risk Tier `Read Only`.
    - Add an A2A peer link to another internal asset with Allowed Skills `verify_kyc` and Max Hops `2`.
-4. *(Technical track)* In **API & Integrations (`/integrations`)**, generate a test Bearer token (`agx_live_...`) and send a sample `POST /api/telemetry/mcp-a2a` call:
+4. *(Technical track)* In **API & Integrations (`/integrations`)**, generate a test Bearer token (`aegis_...`) and send a sample `POST /api/telemetry/mcp-a2a` call:
    - Sending `operation: "read_query"` returns `status: "OK"`.
    - Sending an unapproved tool such as `operation: "drop_table"` returns `status: "UNAPPROVED"`, creates a `HIGH` Boundary Breach, restricts the runtime gate, and triggers an `UNAPPROVED_MCP_OR_A2A` alert.
 5. Explore the **FinOps Budget Caps** tab and set a quarterly SGD cap to see live spend utilisation.

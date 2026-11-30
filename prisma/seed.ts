@@ -1,4 +1,5 @@
 import { PrismaClient, RoleCode, LifecycleStage, AutonomyLevel, DataSensitivity, SourcingType, AssetType, FrameDimension, MetricClassification, AuthorityDecisionType, AppraisalCycleType, AppraisalStatus, AaefDimension, Trajectory, ProfileCode, Severity, RiskCategory, RiskTreatment, RiskStatus, ControlEffectiveness, MappingCoverage, IncidentStatus, CostCategory, BenefitCategory, ValueConfidence, Currency, ActionStatus, EvidenceType } from "@prisma/client";
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { hashPassword } from "../src/lib/auth/password";
@@ -24,7 +25,7 @@ async function seedReferenceConfig() {
   for (const r of roles) {
     await prisma.role.upsert({
       where: { code: r.code },
-      update: { name: r.name, description: r.description },
+      update: {},
       create: r,
     });
   }
@@ -43,14 +44,7 @@ async function seedReferenceConfig() {
   for (const c of criteria) {
     await prisma.frameCriterion.upsert({
       where: { code: c.code },
-      update: {
-        dimension: c.dimension,
-        title: c.title,
-        description: c.description,
-        sortOrder: c.sortOrder,
-        isPlaceholder: c.isPlaceholder,
-        rubricJson: c.rubricJson,
-      },
+      update: {},
       create: c,
     });
   }
@@ -70,15 +64,7 @@ async function seedReferenceConfig() {
   for (const p of profiles) {
     await prisma.performanceProfile.upsert({
       where: { code: p.code },
-      update: {
-        name: p.name,
-        description: p.description,
-        governanceConsequence: p.governanceConsequence,
-        requiredAction: p.requiredAction,
-        sortOrder: p.sortOrder,
-        isPlaceholder: p.isPlaceholder,
-        ruleConfigJson: p.ruleConfigJson as object,
-      },
+      update: {},
       create: {
         ...p,
         ruleConfigJson: p.ruleConfigJson as object,
@@ -98,14 +84,14 @@ async function seedReferenceConfig() {
   for (const fw of frameworks) {
     const framework = await prisma.framework.upsert({
       where: { code: fw.code },
-      update: { name: fw.name, version: fw.version, description: fw.description },
+      update: {},
       create: { code: fw.code, name: fw.name, version: fw.version, description: fw.description },
     });
 
     for (const req of fw.requirements) {
       await prisma.frameworkRequirement.upsert({
         where: { frameworkId_code: { frameworkId: framework.id, code: req.code } },
-        update: { title: req.title, description: req.description },
+        update: {},
         create: {
           frameworkId: framework.id,
           code: req.code,
@@ -137,7 +123,7 @@ async function seedReferenceConfig() {
   for (const vm of govData.valueModels) {
     await prisma.valueModel.upsert({
       where: { code: vm.code },
-      update: { name: vm.name, description: vm.description, isPlaceholder: vm.isPlaceholder },
+      update: {},
       create: {
         ...vm,
         configJson: vm.configJson as object,
@@ -243,8 +229,7 @@ async function seedDemoData() {
 
   const roles = await prisma.role.findMany();
   const roleMap = Object.fromEntries(roles.map((r) => [r.code, r.id]));
-  const demoPass = process.env.INITIAL_ADMIN_PASSWORD || "DemoGovPass!2026";
-  const demoHash = hashPassword(demoPass);
+  const enableDemoUsers = process.env.SEED_ENABLE_DEMO_USERS === "true";
 
   const demoUsers = [
     { email: "governance@meridian-demo.example", name: "Evelyn Lim (Governance Office)", roleCode: "GOVERNANCE_OFFICE" as RoleCode, buId: bus[1].id },
@@ -257,15 +242,17 @@ async function seedDemoData() {
 
   const userMap: Record<string, string> = {};
   for (const u of demoUsers) {
+    const uniquePassword = crypto.randomBytes(16).toString("hex");
     const created = await prisma.user.upsert({
       where: { email: u.email },
       update: {},
       create: {
         email: u.email,
         name: u.name,
-        passwordHash: demoHash,
+        passwordHash: hashPassword(uniquePassword),
         roleId: roleMap[u.roleCode],
         businessUnitId: u.buId,
+        isActive: enableDemoUsers,
       },
     });
     userMap[u.roleCode + (u.email.includes("uk") ? "_UK" : "")] = created.id;

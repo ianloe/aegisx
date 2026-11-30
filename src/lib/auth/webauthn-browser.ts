@@ -50,7 +50,7 @@ export async function signInWithPasskey(email?: string): Promise<{ ok: boolean; 
         id: base64UrlToUint8Array(c.id),
         type: c.type,
       })),
-      userVerification: "preferred",
+      userVerification: "required",
       timeout: 60000,
     },
   })) as PublicKeyCredential | null;
@@ -109,7 +109,7 @@ export async function registerPasskey(deviceName: string): Promise<{ ok: boolean
       ],
       authenticatorSelection: {
         residentKey: "preferred",
-        userVerification: "preferred",
+        userVerification: "required",
       },
       timeout: 60000,
     },

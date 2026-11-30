@@ -129,6 +129,7 @@ export function RiskClient({
   const [showImportRisk, setShowImportRisk] = useState(false);
   const [csvText, setCsvText] = useState("");
 
+  const [defaultReviewDate] = useState(() => new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10));
   const [riskForm, setRiskForm] = useState({
     assetId: assets[0]?.id || "",
     frameDimension: "AUTHORITY",
@@ -144,7 +145,7 @@ export function RiskClient({
     financialExposure: 90000,
     ownerId: users[0]?.id || "",
     treatment: "MITIGATE",
-    reviewDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+    reviewDate: defaultReviewDate,
     controlIds: [] as string[],
   });
 

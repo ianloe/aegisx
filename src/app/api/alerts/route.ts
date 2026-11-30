@@ -5,8 +5,9 @@ import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
-import { dispatchAlert } from "@/lib/governance/alerts";
+import { runGovernanceDigestAlerts } from "@/lib/governance/alerts";
 import { maskSecretValue, validateSafeHttpUrl } from "@/lib/security/url-guard";
+import { decryptSecret, encryptSecret } from "@/lib/security/secret-crypto";
 
 export async function GET() {
   const auth = await requireApiSession("assets:read");
@@ -20,10 +21,10 @@ export async function GET() {
   ]);
 
   const safeRules = isAdmin
-    ? rules
+    ? rules.map((r) => ({ ...r, webhookUrl: decryptSecret(r.webhookUrl) || null }))
     : rules.map((r) => ({
         ...r,
-        webhookUrl: maskSecretValue(r.webhookUrl),
+        webhookUrl: maskSecretValue(decryptSecret(r.webhookUrl)),
         telegramChatId: r.telegramChatId ? "Configured" : null,
       }));
 
@@ -81,12 +82,13 @@ export async function PATCH(request: Request) {
   const updated = await prisma.$transaction(async (tx) => {
     const before = await tx.alertRule.findUnique({ where: { id: ruleData.id } });
     if (!before) return null;
+    const encryptedWebhook = ruleData.webhookUrl ? encryptSecret(ruleData.webhookUrl) : null;
     const rule = await tx.alertRule.update({
       where: { id: ruleData.id },
       data: {
         isEnabled: ruleData.isEnabled,
         channel: ruleData.channel,
-        webhookUrl: ruleData.webhookUrl || null,
+        webhookUrl: encryptedWebhook,
         telegramChatId: ruleData.telegramChatId || null,
       },
     });
@@ -96,10 +98,10 @@ export async function PATCH(request: Request) {
       action: "UPDATE_ALERT_RULE",
       entityType: "ALERT_RULE",
       entityId: rule.id,
-      beforeState: { ...before, webhookUrl: maskSecretValue(before.webhookUrl) },
-      afterState: { ...rule, webhookUrl: maskSecretValue(rule.webhookUrl) },
+      beforeState: { ...before, webhookUrl: maskSecretValue(decryptSecret(before.webhookUrl)) },
+      afterState: { ...rule, webhookUrl: maskSecretValue(ruleData.webhookUrl) },
     });
-    return rule;
+    return { ...rule, webhookUrl: ruleData.webhookUrl || null };
   });
 
   if (!updated) {
@@ -112,30 +114,6 @@ export async function POST() {
   const auth = await requireApiSession("admin:config");
   if (auth.error) return auth.error;
 
-  const now = new Date();
-  const [overdueActions, overdueAppraisals, openRisks, appetiteCfg] = await Promise.all([
-    prisma.action.count({ where: { status: { not: "DONE" }, dueDate: { lt: now } } }),
-    prisma.aaefAppraisal.count({ where: { dueDate: { lt: now }, status: { not: "COMPLETED" } } }),
-    prisma.risk.findMany({ where: { status: { not: "CLOSED" } } }),
-    prisma.governanceConfig.findUnique({ where: { key: "RISK_APPETITE" } }),
-  ]);
-
-  const maxAcceptable = Number(
-    (appetiteCfg?.valueJson as Record<string, unknown> | undefined)?.maxAcceptableResidualScore ?? 12,
-  );
-  const appetiteBreaches = openRisks.filter((r) => r.residualLikelihood * r.residualImpact > maxAcceptable).length;
-
-  const delivery = await dispatchAlert(prisma, {
-    eventType: "ACTION_OVERDUE",
-    title: "Aegis Governance Digest",
-    message: `Portfolio scan: ${appetiteBreaches} risk appetite breach(es), ${overdueActions} overdue action(s), ${overdueAppraisals} overdue AAEF appraisal(s).`,
-    severity: appetiteBreaches > 0 || overdueActions > 0 ? "WARNING" : "INFO",
-    entityType: "PORTFOLIO",
-    entityId: "DIGEST",
-  });
-
-  return NextResponse.json({
-    digest: { appetiteBreaches, overdueActions, overdueAppraisals },
-    delivery,
-  });
+  const result = await runGovernanceDigestAlerts();
+  return NextResponse.json(result);
 }

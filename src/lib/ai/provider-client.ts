@@ -1,5 +1,6 @@
 import { prisma } from "../prisma";
 import { validateSafeOutboundUrl } from "../security/url-guard";
+import { decryptSecret } from "../security/secret-crypto";
 
 export type AiProviderType = "OPENAI" | "OPENROUTER" | "GEMINI" | "ANTHROPIC" | "CUSTOM_OPENAI";
 
@@ -72,6 +73,7 @@ export async function getStoredAiConfig(): Promise<AiProviderConfig> {
   return {
     ...DEFAULT_AI_CONFIG,
     ...val,
+    apiKey: decryptSecret(val.apiKey),
   };
 }
 

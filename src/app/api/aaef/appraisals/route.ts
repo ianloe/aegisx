@@ -268,6 +268,18 @@ export async function PATCH(request: Request) {
   if (!before) {
     return NextResponse.json({ error: "Appraisal not found." }, { status: 404 });
   }
+  if (before.assessorId && before.assessorId === auth.session.id) {
+    return NextResponse.json(
+      { error: "Separation of duties: the assessor cannot sign off their own AAEF appraisal." },
+      { status: 403 },
+    );
+  }
+  if (parsed.data.overrideProfileId && (!parsed.data.overrideReason || parsed.data.overrideReason.trim().length < 10)) {
+    return NextResponse.json(
+      { error: "An overrideReason (minimum 10 characters) is required when overriding the AAEF profile." },
+      { status: 400 },
+    );
+  }
 
   const updated = await prisma.$transaction(async (tx) => {
     const app = await tx.aaefAppraisal.update({

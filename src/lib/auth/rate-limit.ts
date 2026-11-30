@@ -46,10 +46,14 @@ export function checkRateLimit(
 }
 
 export function getClientIp(request: Request): string {
-  const xff = request.headers.get("x-forwarded-for");
-  if (xff) {
-    const first = xff.split(",")[0]?.trim();
-    if (first) return first;
+  if (process.env.TRUST_PROXY === "true") {
+    const xff = request.headers.get("x-forwarded-for");
+    if (xff) {
+      const first = xff.split(",")[0]?.trim();
+      if (first) return first;
+    }
+    const xRealIp = request.headers.get("x-real-ip")?.trim();
+    if (xRealIp) return xRealIp;
   }
-  return request.headers.get("x-real-ip")?.trim() || "unknown";
+  return "direct";
 }

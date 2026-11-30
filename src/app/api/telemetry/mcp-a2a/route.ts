@@ -6,9 +6,9 @@ import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
-import { dispatchAlert } from "@/lib/governance/alerts";
-import { evaluateGateFromBreachSeverity } from "@/lib/governance/budget-and-gate";
+import { dispatchAlert, DispatchAlertInput } from "@/lib/governance/alerts";
 import { evaluateA2aCall, evaluateMcpCall } from "@/lib/governance/mcp-a2a";
+import { recordBoundaryBreach } from "@/lib/governance/breach-service";
 
 function hashToken(raw: string): string {
   return crypto.createHash("sha256").update(raw).digest("hex");
@@ -18,6 +18,7 @@ async function authenticateRequest(request: Request): Promise<{
   actorId: string;
   actorEmail: string;
   keyId: string | null;
+  allowedAssetCodes: string[];
 } | null> {
   const authHeader = request.headers.get("authorization") || "";
   if (authHeader.startsWith("Bearer ")) {
@@ -27,17 +28,24 @@ async function authenticateRequest(request: Request): Promise<{
       where: { keyHash },
       include: { createdBy: { select: { id: true, email: true } } },
     });
-    if (!keyRecord || !keyRecord.isActive) return null;
+    if (
+      !keyRecord ||
+      !keyRecord.isActive ||
+      (keyRecord.expiresAt && keyRecord.expiresAt.getTime() < Date.now())
+    ) {
+      return null;
+    }
     return {
       actorId: keyRecord.createdBy.id,
       actorEmail: `telemetry:${keyRecord.keyPrefix}`,
       keyId: keyRecord.id,
+      allowedAssetCodes: keyRecord.allowedAssetCodes,
     };
   }
 
   const session = await getSession();
   if (!session || !hasPermission(session.role, "admin:config")) return null;
-  return { actorId: session.id, actorEmail: session.email, keyId: null };
+  return { actorId: session.id, actorEmail: session.email, keyId: null, allowedAssetCodes: [] };
 }
 
 const singleEventSchema = z.object({
@@ -48,6 +56,8 @@ const singleEventSchema = z.object({
   hopDepth: z.number().int().min(1).default(1),
   traceId: z.string().optional(),
   durationMs: z.number().int().nonnegative().optional(),
+  humanApproved: z.boolean().optional(),
+  containsPii: z.boolean().optional(),
 });
 
 const payloadSchema = z.union([
@@ -76,6 +86,18 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid MCP/A2A telemetry payload", details: parsed.error.flatten() }, { status: 400 });
   }
 
+  const events = "events" in parsed.data ? parsed.data.events : [parsed.data];
+
+  if (auth.allowedAssetCodes.length > 0) {
+    const disallowed = events.find((e) => !auth.allowedAssetCodes.includes(e.assetCode));
+    if (disallowed) {
+      return NextResponse.json(
+        { error: `Telemetry API key is not scoped for asset "${disallowed.assetCode}".` },
+        { status: 403 },
+      );
+    }
+  }
+
   if (auth.keyId) {
     await prisma.telemetryApiKey.update({
       where: { id: auth.keyId },
@@ -83,7 +105,6 @@ export async function POST(request: Request) {
     });
   }
 
-  const events = "events" in parsed.data ? parsed.data.events : [parsed.data];
   const results: Array<{
     protocol: ProtocolType;
     assetCode: string;
@@ -93,7 +114,9 @@ export async function POST(request: Request) {
     status: string;
     violationReason: string | null;
     breachId?: string;
+    runtimeGateStatus?: string;
   }> = [];
+  const pendingAlerts: DispatchAlertInput[] = [];
 
   for (const ev of events) {
     const asset = await prisma.aIAsset.findUnique({
@@ -113,12 +136,14 @@ export async function POST(request: Request) {
             asset.mcpPolicies.find((p) => p.serverName.toLowerCase() === ev.targetName.toLowerCase()),
             ev.targetName,
             ev.operation,
+            Boolean(ev.humanApproved),
           )
         : evaluateA2aCall(
             asset.a2aOutboundLinks.find((l) => l.targetName.toLowerCase() === ev.targetName.toLowerCase()),
             ev.targetName,
             ev.operation,
             ev.hopDepth,
+            Boolean(ev.containsPii),
           );
 
     const txRes = await prisma.$transaction(async (tx) => {
@@ -158,39 +183,26 @@ export async function POST(request: Request) {
       });
 
       let breachId: string | undefined;
+      let nextGate = asset.runtimeGateStatus;
+      let alertPayload: DispatchAlertInput | null = null;
+
       if (!evaluation.allowed) {
-        const breach = await tx.boundaryBreach.create({
-          data: {
-            assetId: asset.id,
-            occurredAt: now,
-            severity: Severity.HIGH,
-            description: `[${ev.protocol}] ${evaluation.reason}`,
-            remediation: `Review ${ev.protocol} policy for ${asset.assetCode} -> ${ev.targetName} (${ev.operation}).`,
-            status: "OPEN",
-            reportedById: auth.actorId,
-          },
+        const breachRes = await recordBoundaryBreach(tx, {
+          assetId: asset.id,
+          assetCode: asset.assetCode,
+          currentGateStatus: asset.runtimeGateStatus,
+          assetOwnerId: asset.ownerId,
+          occurredAt: now,
+          severity: Severity.HIGH,
+          description: `[${ev.protocol}] ${evaluation.reason}`,
+          remediation: `Review ${ev.protocol} policy for ${asset.assetCode} -> ${ev.targetName} (${ev.operation}).`,
+          reportedById: auth.actorId,
+          alertEventType: "UNAPPROVED_MCP_OR_A2A",
+          alertTitle: `Unapproved ${ev.protocol} Call by ${asset.assetCode}`,
         });
-        breachId = breach.id;
-
-        const nextGate = evaluateGateFromBreachSeverity(asset.runtimeGateStatus, Severity.HIGH);
-        if (nextGate !== asset.runtimeGateStatus) {
-          await tx.aIAsset.update({
-            where: { id: asset.id },
-            data: {
-              runtimeGateStatus: nextGate,
-              runtimeGateReason: `Auto-${nextGate.toLowerCase()} by unapproved ${ev.protocol} call (${ev.targetName}:${ev.operation})`,
-            },
-          });
-        }
-
-        await dispatchAlert(tx, {
-          eventType: "UNAPPROVED_MCP_OR_A2A",
-          title: `Unapproved ${ev.protocol} Call by ${asset.assetCode}`,
-          message: evaluation.reason || `${asset.assetCode} called ${ev.targetName}:${ev.operation}`,
-          severity: "CRITICAL",
-          entityType: "AI_ASSET",
-          entityId: asset.id,
-        });
+        breachId = breachRes.breach.id;
+        nextGate = breachRes.nextGate;
+        alertPayload = breachRes.alertPayload;
       }
 
       await writeAuditLog(tx, {
@@ -207,22 +219,34 @@ export async function POST(request: Request) {
           hopDepth: ev.hopDepth,
           allowed: evaluation.allowed,
           breachId,
+          runtimeGateStatus: nextGate,
         },
       });
 
       return {
-        protocol: ev.protocol,
-        assetCode: asset.assetCode,
-        targetName: ev.targetName,
-        operation: ev.operation,
-        allowed: evaluation.allowed,
-        status: callStatus,
-        violationReason: evaluation.reason,
-        breachId,
+        row: {
+          protocol: ev.protocol,
+          assetCode: asset.assetCode,
+          targetName: ev.targetName,
+          operation: ev.operation,
+          allowed: evaluation.allowed,
+          status: callStatus,
+          violationReason: evaluation.reason,
+          breachId,
+          runtimeGateStatus: nextGate,
+        },
+        alertPayload,
       };
     });
 
-    results.push(txRes);
+    results.push(txRes.row);
+    if (txRes.alertPayload) {
+      pendingAlerts.push(txRes.alertPayload);
+    }
+  }
+
+  for (const alert of pendingAlerts) {
+    await dispatchAlert(prisma, alert);
   }
 
   return NextResponse.json(

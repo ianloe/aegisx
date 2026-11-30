@@ -5,6 +5,7 @@ import { authProvider } from "@/lib/auth/provider";
 import { setSessionCookie } from "@/lib/auth/session";
 import { verifyTotpCode } from "@/lib/auth/mfa";
 import { checkRateLimit, getClientIp } from "@/lib/auth/rate-limit";
+import { decryptSecret } from "@/lib/security/secret-crypto";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit";
 import { log } from "@/lib/logger";
@@ -69,7 +70,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "MFA is not active for this account." }, { status: 401 });
       }
 
-      if (!verifyTotpCode(dbUser.mfaSecret, parsed.data.mfaCode)) {
+      if (!verifyTotpCode(decryptSecret(dbUser.mfaSecret), parsed.data.mfaCode)) {
         return NextResponse.json({ error: "Invalid 6-digit authenticator code." }, { status: 401 });
       }
 
@@ -80,6 +81,7 @@ export async function POST(request: Request) {
         name: dbUser.name,
         role: dbUser.role.code,
         businessUnitId: dbUser.businessUnitId,
+        sessionVersion: dbUser.sessionVersion,
       };
       await setSessionCookie(sessionUser);
       await writeAuditLog(prisma, {
@@ -94,7 +96,7 @@ export async function POST(request: Request) {
     }
 
     const normalizedEmail = parsed.data.email.trim().toLowerCase();
-    const emailRate = checkRateLimit(`login-email:${normalizedEmail}`, 10, 5 * 60 * 1000);
+    const emailRate = checkRateLimit(`login-email:${normalizedEmail}`, 25, 15 * 60 * 1000);
     if (!emailRate.allowed) {
       return NextResponse.json(
         { error: `Too many sign-in attempts for this account. Try again in ${emailRate.retryAfterSeconds}s.` },
@@ -127,7 +129,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ mfaRequired: true, challengeToken });
       }
 
-      if (!verifyTotpCode(dbUser.mfaSecret, parsed.data.mfaCode)) {
+      if (!verifyTotpCode(decryptSecret(dbUser.mfaSecret), parsed.data.mfaCode)) {
         return NextResponse.json({ error: "Invalid 6-digit authenticator code." }, { status: 401 });
       }
     }

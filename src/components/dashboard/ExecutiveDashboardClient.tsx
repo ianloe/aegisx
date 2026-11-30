@@ -203,14 +203,15 @@ export function ExecutiveDashboardClient({
     return calculateGenericRoi(costs, benefits, allRisks, "SGD", financialConfig);
   }, [filteredAssets, allRisks, financialConfig]);
 
+  const [nowMs] = useState(() => Date.now());
   const overdueActions = useMemo(
     () =>
       filteredAssets
         .flatMap((a) =>
           a.actions.map((act) => ({ ...act, assetCode: a.assetCode, assetId: a.id }))
         )
-        .filter((act) => act.status !== "DONE" && new Date(act.dueDate).getTime() < Date.now()),
-    [filteredAssets]
+        .filter((act) => act.status !== "DONE" && new Date(act.dueDate).getTime() < nowMs),
+    [filteredAssets, nowMs]
   );
 
   const recentIncidents = useMemo(

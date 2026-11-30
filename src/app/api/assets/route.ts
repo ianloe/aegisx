@@ -92,8 +92,12 @@ export async function POST(request: Request) {
   }
 
   const data = parsed.data;
-  const count = await prisma.aIAsset.count();
-  const assetCode = data.assetCode?.trim() || `AI-${String(count + 1).padStart(3, "0")}`;
+  let assetCode = data.assetCode?.trim();
+  if (!assetCode) {
+    const seqRows = await prisma.$queryRaw<Array<{ n: number }>>`SELECT nextval('asset_code_seq')::int AS n`;
+    const nextNum = seqRows[0]?.n ?? 1;
+    assetCode = `AI-${String(nextNum).padStart(3, "0")}`;
+  }
 
   const existing = await prisma.aIAsset.findUnique({ where: { assetCode } });
   if (existing) {

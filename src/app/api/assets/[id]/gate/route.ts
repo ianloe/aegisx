@@ -51,9 +51,13 @@ export async function GET(
     where: { OR: [{ assetCode: code }, { id: code }] },
     include: {
       aaefAppraisals: {
-        orderBy: { dueDate: "desc" },
+        where: { status: "COMPLETED" },
+        orderBy: { completedAt: "desc" },
         take: 1,
-        include: { assignedProfile: { select: { code: true, name: true } } },
+        include: {
+          assignedProfile: { select: { code: true, name: true } },
+          overrideProfile: { select: { code: true, name: true } },
+        },
       },
     },
   });
@@ -76,6 +80,9 @@ export async function GET(
       ? Number(((quarterlySpend / asset.quarterlyBudgetAmount) * 100).toFixed(1))
       : null;
 
+  const latestAppraisal = asset.aaefAppraisals[0];
+  const effectiveProfile = latestAppraisal?.overrideProfile ?? latestAppraisal?.assignedProfile ?? null;
+
   return NextResponse.json({
     assetCode: asset.assetCode,
     name: asset.name,
@@ -83,7 +90,7 @@ export async function GET(
     reason: asset.runtimeGateReason,
     lifecycleStage: asset.lifecycleStage,
     autonomyLevel: asset.autonomyLevel,
-    latestAaefProfile: asset.aaefAppraisals[0]?.assignedProfile ?? null,
+    latestAaefProfile: effectiveProfile,
     quarter,
     quarterlyBudgetAmount: asset.quarterlyBudgetAmount,
     quarterlyBudgetCurrency: asset.quarterlyBudgetCurrency,
@@ -142,19 +149,19 @@ export async function PATCH(
       afterState: { runtimeGateStatus: asset.runtimeGateStatus, runtimeGateReason: asset.runtimeGateReason },
     });
 
-    if (parsed.data.gateStatus !== RuntimeGateStatus.ALLOW) {
-      await dispatchAlert(tx, {
-        eventType: "AAEF_PROFILE_DOWNGRADE",
-        title: `Runtime Gate ${parsed.data.gateStatus}: ${asset.assetCode}`,
-        message: `Runtime circuit-breaker set to ${parsed.data.gateStatus} by ${session.name}. Reason: ${parsed.data.reason}`,
-        severity: parsed.data.gateStatus === RuntimeGateStatus.SUSPENDED ? "CRITICAL" : "WARNING",
-        entityType: "AI_ASSET",
-        entityId: asset.id,
-      });
-    }
-
     return asset;
   });
+
+  if (parsed.data.gateStatus !== RuntimeGateStatus.ALLOW) {
+    await dispatchAlert(prisma, {
+      eventType: "AAEF_PROFILE_DOWNGRADE",
+      title: `Runtime Gate ${parsed.data.gateStatus}: ${updated.assetCode}`,
+      message: `Runtime circuit-breaker set to ${parsed.data.gateStatus} by ${session.name}. Reason: ${parsed.data.reason}`,
+      severity: parsed.data.gateStatus === RuntimeGateStatus.SUSPENDED ? "CRITICAL" : "WARNING",
+      entityType: "AI_ASSET",
+      entityId: updated.id,
+    });
+  }
 
   return NextResponse.json({
     assetCode: updated.assetCode,

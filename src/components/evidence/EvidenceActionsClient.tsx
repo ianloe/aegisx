@@ -72,6 +72,7 @@ export function EvidenceActionsClient({
   const [evUrl, setEvUrl] = useState("");
   const [evAssetId, setEvAssetId] = useState(assets[0]?.id || "");
   const [evFile, setEvFile] = useState<File | null>(null);
+  const [nowMs] = useState(() => Date.now());
 
   async function handleCreateAction(e: React.FormEvent) {
     e.preventDefault();
@@ -238,7 +239,7 @@ export function EvidenceActionsClient({
             <CardContent className="space-y-2.5 text-xs">
               {actions.map((act) => {
                 const isOverdue =
-                  act.status !== "DONE" && new Date(act.dueDate).getTime() < Date.now();
+                  act.status !== "DONE" && new Date(act.dueDate).getTime() < nowMs;
                 return (
                   <div key={act.id} className="rounded border border-border p-3 space-y-1.5">
                     <div className="flex items-start justify-between gap-2">

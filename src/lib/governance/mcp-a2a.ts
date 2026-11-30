@@ -10,6 +10,7 @@ export interface A2aPeerPolicyRule {
   isApproved: boolean;
   allowedSkills: string[];
   maxHopDepth: number;
+  allowPiiSharing?: boolean;
 }
 
 export interface PolicyEvaluationResult {
@@ -21,6 +22,7 @@ export function evaluateMcpCall(
   policy: McpPolicyRule | null | undefined,
   serverName: string,
   toolName: string,
+  humanApproved = false,
 ): PolicyEvaluationResult {
   if (!policy) {
     return {
@@ -34,10 +36,22 @@ export function evaluateMcpCall(
       reason: `MCP server "${serverName}" is marked unapproved/revoked for tool "${toolName}".`,
     };
   }
-  if (policy.allowedTools.length > 0 && !policy.allowedTools.includes(toolName)) {
+  if (policy.allowedTools.length === 0) {
+    return {
+      allowed: false,
+      reason: `MCP server "${serverName}" has an empty allowedTools list; no tools are permitted.`,
+    };
+  }
+  if (!policy.allowedTools.includes(toolName)) {
     return {
       allowed: false,
       reason: `Tool "${toolName}" is not in the approved scope for MCP server "${serverName}" (allowed: ${policy.allowedTools.join(", ")}).`,
+    };
+  }
+  if (policy.requiresHitl && !humanApproved) {
+    return {
+      allowed: false,
+      reason: `MCP server "${serverName}" requires human-in-the-loop (HITL) approval for tool "${toolName}".`,
     };
   }
   return { allowed: true, reason: null };
@@ -48,6 +62,7 @@ export function evaluateA2aCall(
   targetName: string,
   skill: string,
   hopDepth: number,
+  containsPii = false,
 ): PolicyEvaluationResult {
   if (!link) {
     return {
@@ -67,10 +82,22 @@ export function evaluateA2aCall(
       reason: `A2A delegation hopDepth ${hopDepth} exceeded maxHopDepth ${link.maxHopDepth} for peer "${targetName}".`,
     };
   }
-  if (link.allowedSkills.length > 0 && !link.allowedSkills.includes(skill)) {
+  if (link.allowedSkills.length === 0) {
+    return {
+      allowed: false,
+      reason: `A2A peer "${targetName}" has an empty allowedSkills list; no skills are permitted.`,
+    };
+  }
+  if (!link.allowedSkills.includes(skill)) {
     return {
       allowed: false,
       reason: `Skill "${skill}" is not permitted for A2A peer "${targetName}" (allowed: ${link.allowedSkills.join(", ")}).`,
+    };
+  }
+  if (containsPii && !link.allowPiiSharing) {
+    return {
+      allowed: false,
+      reason: `A2A peer "${targetName}" does not permit PII sharing for skill "${skill}".`,
     };
   }
   return { allowed: true, reason: null };

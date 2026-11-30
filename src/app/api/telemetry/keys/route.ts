@@ -19,6 +19,9 @@ export async function GET() {
       name: true,
       keyPrefix: true,
       isActive: true,
+      allowedAssetCodes: true,
+      expiresAt: true,
+      maxBenefitAmount: true,
       lastUsedAt: true,
       createdAt: true,
       createdBy: { select: { id: true, name: true, email: true } },
@@ -31,6 +34,9 @@ export async function GET() {
 
 const createKeySchema = z.object({
   name: z.string().trim().min(2).max(80),
+  allowedAssetCodes: z.array(z.string().trim().min(1)).optional().default([]),
+  expiresInDays: z.number().int().min(1).max(3650).optional(),
+  maxBenefitAmount: z.number().positive().max(100_000_000).optional(),
 });
 
 export async function POST(request: Request) {
@@ -40,12 +46,15 @@ export async function POST(request: Request) {
   const body = await request.json();
   const parsed = createKeySchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid key name." }, { status: 400 });
+    return NextResponse.json({ error: "Invalid telemetry key configuration." }, { status: 400 });
   }
 
   const rawSecret = `aegis_${crypto.randomBytes(24).toString("hex")}`;
   const keyPrefix = rawSecret.slice(0, 14);
   const keyHash = hashToken(rawSecret);
+  const expiresAt = parsed.data.expiresInDays
+    ? new Date(Date.now() + parsed.data.expiresInDays * 86400_000)
+    : null;
 
   const created = await prisma.$transaction(async (tx) => {
     const key = await tx.telemetryApiKey.create({
@@ -53,6 +62,9 @@ export async function POST(request: Request) {
         name: parsed.data.name,
         keyPrefix,
         keyHash,
+        allowedAssetCodes: parsed.data.allowedAssetCodes,
+        expiresAt,
+        maxBenefitAmount: parsed.data.maxBenefitAmount ?? null,
         createdById: auth.session.id,
       },
       select: {
@@ -60,6 +72,9 @@ export async function POST(request: Request) {
         name: true,
         keyPrefix: true,
         isActive: true,
+        allowedAssetCodes: true,
+        expiresAt: true,
+        maxBenefitAmount: true,
         lastUsedAt: true,
         createdAt: true,
         createdBy: { select: { id: true, name: true, email: true } },
@@ -71,7 +86,13 @@ export async function POST(request: Request) {
       action: "CREATE_TELEMETRY_KEY",
       entityType: "TELEMETRY_API_KEY",
       entityId: key.id,
-      afterState: { name: key.name, keyPrefix: key.keyPrefix },
+      afterState: {
+        name: key.name,
+        keyPrefix: key.keyPrefix,
+        allowedAssetCodes: key.allowedAssetCodes,
+        expiresAt: key.expiresAt,
+        maxBenefitAmount: key.maxBenefitAmount,
+      },
     });
     return key;
   });

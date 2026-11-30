@@ -198,7 +198,7 @@ export function AssetRegisterClient({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <a href="/api/assets/export">
+          <a href="/api/assets/export" download>
             <Button type="button" variant="outline" size="sm">
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               Export CSV

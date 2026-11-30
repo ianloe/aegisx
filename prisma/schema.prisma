@@ -241,6 +241,7 @@ model User {
   businessUnitId     String?
   businessUnit       BusinessUnit?   @relation(fields: [businessUnitId], references: [id])
   isActive              Boolean              @default(true)
+  sessionVersion        Int                  @default(1)
   mfaEnabled            Boolean              @default(false)
   mfaSecret             String?
   createdAt             DateTime             @default(now())
@@ -251,7 +252,8 @@ model User {
   authorityRules     AuthorityRule[]
   appraisalsAssessed AaefAppraisal[] @relation("AppraisalAssessor")
   appraisalsSigned   AaefAppraisal[] @relation("AppraisalSigner")
-  breachesReported   BoundaryBreach[]
+  breachesReported   BoundaryBreach[] @relation("BreachReporter")
+  breachesClosed     BoundaryBreach[] @relation("BreachCloser")
   risksOwned         Risk[]
   controlsOwned      Control[]
   incidentsReported  Incident[]
@@ -439,10 +441,15 @@ model BoundaryBreach {
   severity        Severity
   description     String
   remediation     String?
-  status          String         @default("OPEN")
-  reportedById    String
-  reportedBy      User           @relation(fields: [reportedById], references: [id])
-  createdAt       DateTime       @default(now())
+  status             String         @default("OPEN")
+  reportedById       String
+  reportedBy         User           @relation("BreachReporter", fields: [reportedById], references: [id])
+  closedAt           DateTime?
+  closedById         String?
+  closedBy           User?          @relation("BreachCloser", fields: [closedById], references: [id], onDelete: SetNull)
+  closureNotes       String?
+  closureEvidenceUrl String?
+  createdAt          DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 }
 
@@ -651,6 +658,8 @@ model AuditLogEntry {
   entityId    String
   beforeState Json?
   afterState  Json?
+  prevHash    String?
+  entryHash   String?
   createdAt   DateTime @default(now())
 
   @@index([entityType, entityId])
@@ -722,15 +731,18 @@ model VendorAssessment {
 }
 
 model TelemetryApiKey {
-  id          String    @id @default(cuid())
-  name        String
-  keyPrefix   String
-  keyHash     String    @unique
-  isActive    Boolean   @default(true)
-  lastUsedAt  DateTime?
-  createdById String
-  createdBy   User      @relation(fields: [createdById], references: [id])
-  createdAt   DateTime  @default(now())
+  id                String    @id @default(cuid())
+  name              String
+  keyPrefix         String
+  keyHash           String    @unique
+  isActive          Boolean   @default(true)
+  allowedAssetCodes String[]  @default([])
+  expiresAt         DateTime?
+  maxBenefitAmount  Float?
+  lastUsedAt        DateTime?
+  createdById       String
+  createdBy         User      @relation(fields: [createdById], references: [id])
+  createdAt         DateTime  @default(now())
 }
 
 model AlertRule {
@@ -844,7 +856,7 @@ model AiBomComponent {
   name          String
   version       String           @default("1.0")
   provider      String?
-  isApproved    Boolean          @default(true)
+  isApproved    Boolean          @default(false)
   notes         String?
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
@@ -935,7 +947,7 @@ model McpServerPolicy {
   allowedTools String[]
   riskTier     McpToolRiskTier @default(READ_ONLY)
   requiresHitl Boolean         @default(false)
-  isApproved   Boolean         @default(true)
+  isApproved   Boolean         @default(false)
   callCount    Int             @default(0)
   lastCalledAt DateTime?
   createdAt    DateTime        @default(now())
@@ -956,7 +968,7 @@ model A2aPeerLink {
   allowedSkills   String[]
   maxHopDepth     Int       @default(2)
   allowPiiSharing Boolean   @default(false)
-  isApproved      Boolean   @default(true)
+  isApproved      Boolean   @default(false)
   callCount       Int       @default(0)
   lastCalledAt    DateTime?
   createdAt       DateTime  @default(now())

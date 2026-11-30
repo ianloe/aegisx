@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AutonomyLevel, LifecycleStage, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { canAccessAssetForWrite } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 import { evaluateStageGateReadiness } from "@/lib/governance/stage-gates";
 import { dispatchAlert } from "@/lib/governance/alerts";
@@ -56,8 +57,9 @@ export async function POST(request: Request) {
         },
         risks: { where: { status: { not: "CLOSED" } } },
         aaefAppraisals: {
-          include: { assignedProfile: true },
-          orderBy: { dueDate: "desc" },
+          where: { status: "COMPLETED" },
+          include: { assignedProfile: true, overrideProfile: true },
+          orderBy: { completedAt: "desc" },
           take: 1,
         },
         boundaryBreaches: { where: { status: { not: "CLOSED" } } },
@@ -69,6 +71,9 @@ export async function POST(request: Request) {
 
   if (!asset) {
     return NextResponse.json({ error: "AI asset not found." }, { status: 404 });
+  }
+  if (!canAccessAssetForWrite(auth.session, asset)) {
+    return NextResponse.json({ error: "You do not have permission to request stage gates for assets outside your ownership or business unit." }, { status: 403 });
   }
 
   const maxAcceptable = Number(
@@ -105,7 +110,8 @@ export async function POST(request: Request) {
     authorityRuleCount: asset.authorityRules.length,
     latestFrameAvg,
     highRiskBreachCount,
-    latestAaefProfileCode: asset.aaefAppraisals[0]?.assignedProfile?.code ?? null,
+    latestAaefProfileCode:
+      (asset.aaefAppraisals[0]?.overrideProfile ?? asset.aaefAppraisals[0]?.assignedProfile)?.code ?? null,
     openBreachCount: asset.boundaryBreaches.length,
   });
 
@@ -142,16 +148,16 @@ export async function POST(request: Request) {
       },
     });
 
-    await dispatchAlert(tx, {
-      eventType: "STAGE_GATE_PENDING",
-      title: `Stage-Gate Request: ${asset.assetCode}`,
-      message: `${asset.name} requested promotion to ${req.targetLifecycleStage} (${req.targetAutonomyLevel}). Readiness: ${req.readinessPassed ? "Passed" : "Gaps Detected"}.`,
-      severity: req.readinessPassed ? "INFO" : "WARNING",
-      entityType: "STAGE_GATE_REQUEST",
-      entityId: req.id,
-    });
-
     return req;
+  });
+
+  await dispatchAlert(prisma, {
+    eventType: "STAGE_GATE_PENDING",
+    title: `Stage-Gate Request: ${asset.assetCode}`,
+    message: `${asset.name} requested promotion to ${created.targetLifecycleStage} (${created.targetAutonomyLevel}). Readiness: ${created.readinessPassed ? "Passed" : "Gaps Detected"}.`,
+    severity: created.readinessPassed ? "INFO" : "WARNING",
+    entityType: "STAGE_GATE_REQUEST",
+    entityId: created.id,
   });
 
   return NextResponse.json({ request: created, readiness }, { status: 201 });
@@ -161,6 +167,7 @@ const reviewGateSchema = z.object({
   id: z.string().min(1),
   decision: z.enum(["APPROVED", "REJECTED"]),
   decisionNotes: z.string().min(2),
+  overrideReason: z.string().min(10).optional(),
 });
 
 export async function PATCH(request: Request) {
@@ -183,13 +190,29 @@ export async function PATCH(request: Request) {
   if (existing.status !== "PENDING") {
     return NextResponse.json({ error: "This stage-gate request has already been decided." }, { status: 409 });
   }
+  if (existing.requestedById === auth.session.id) {
+    return NextResponse.json(
+      { error: "Separation of duties: you cannot approve or reject your own stage-gate request." },
+      { status: 403 },
+    );
+  }
+  if (parsed.data.decision === "APPROVED" && !existing.readinessPassed && !parsed.data.overrideReason) {
+    return NextResponse.json(
+      { error: "Readiness checks failed: an explicit overrideReason (min 10 characters) is required to approve." },
+      { status: 400 },
+    );
+  }
+
+  const combinedNotes = parsed.data.overrideReason
+    ? `${parsed.data.decisionNotes} [Override Reason: ${parsed.data.overrideReason}]`
+    : parsed.data.decisionNotes;
 
   const updated = await prisma.$transaction(async (tx) => {
     const req = await tx.stageGateRequest.update({
       where: { id: existing.id },
       data: {
         status: parsed.data.decision,
-        decisionNotes: parsed.data.decisionNotes,
+        decisionNotes: combinedNotes,
         reviewedById: auth.session.id,
         reviewedAt: new Date(),
       },

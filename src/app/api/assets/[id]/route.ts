@@ -9,6 +9,7 @@ import {
 } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { canAccessAssetForWrite } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
@@ -82,6 +83,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (!before) {
     return NextResponse.json({ error: "AI asset not found." }, { status: 404 });
   }
+  if (!canAccessAssetForWrite(auth.session, before)) {
+    return NextResponse.json({ error: "You do not have permission to modify assets outside your ownership or business unit." }, { status: 403 });
+  }
 
   const body = await request.json();
   const parsed = updateAssetSchema.safeParse(body);
@@ -90,6 +94,15 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   }
 
   const data = parsed.data;
+  if (
+    (data.lifecycleStage !== undefined && data.lifecycleStage !== before.lifecycleStage) ||
+    (data.autonomyLevel !== undefined && data.autonomyLevel !== before.autonomyLevel)
+  ) {
+    return NextResponse.json(
+      { error: "Lifecycle stage and autonomy level can only be changed through an approved Stage-Gate request." },
+      { status: 400 },
+    );
+  }
   const updated = await prisma.$transaction(async (tx) => {
     const asset = await tx.aIAsset.update({
       where: { id },

@@ -1,6 +1,7 @@
 import { AlertChannel, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { validateSafeOutboundUrl } from "@/lib/security/url-guard";
+import { decryptSecret } from "@/lib/security/secret-crypto";
 
 export interface DispatchAlertInput {
   eventType: string;
@@ -23,15 +24,17 @@ export async function dispatchAlert(
   const channel: AlertChannel = rule?.channel ?? "IN_APP";
   let delivered = true;
 
-  if (channel === "WEBHOOK" && rule?.webhookUrl) {
-    const check = await validateSafeOutboundUrl(rule.webhookUrl, {
+  const decryptedWebhook = decryptSecret(rule?.webhookUrl);
+
+  if (channel === "WEBHOOK" && decryptedWebhook) {
+    const check = await validateSafeOutboundUrl(decryptedWebhook, {
       allowPrivateNetwork: process.env.ALLOW_LOCAL_WEBHOOKS === "true",
     });
     if (!check.valid) {
       delivered = false;
     } else {
       try {
-        const res = await fetch(rule.webhookUrl, {
+        const res = await fetch(decryptedWebhook, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           redirect: "error",
@@ -52,9 +55,9 @@ export async function dispatchAlert(
         delivered = false;
       }
     }
-  } else if (channel === "TELEGRAM" && rule?.webhookUrl && rule?.telegramChatId) {
+  } else if (channel === "TELEGRAM" && decryptedWebhook && rule?.telegramChatId) {
     try {
-      const botToken = rule.webhookUrl.trim();
+      const botToken = decryptedWebhook.trim();
       const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -82,4 +85,62 @@ export async function dispatchAlert(
       delivered,
     },
   });
+}
+
+export async function runGovernanceDigestAlerts() {
+  const now = new Date();
+  const [overdueActions, overdueAppraisals, openRisks, appetiteCfg] = await Promise.all([
+    prisma.action.count({ where: { status: { not: "DONE" }, dueDate: { lt: now } } }),
+    prisma.aaefAppraisal.count({ where: { dueDate: { lt: now }, status: { not: "COMPLETED" } } }),
+    prisma.risk.findMany({ where: { status: { not: "CLOSED" } } }),
+    prisma.governanceConfig.findUnique({ where: { key: "RISK_APPETITE" } }),
+  ]);
+
+  const maxAcceptable = Number(
+    (appetiteCfg?.valueJson as Record<string, unknown> | undefined)?.maxAcceptableResidualScore ?? 12,
+  );
+  const appetiteBreaches = openRisks.filter((r) => r.residualLikelihood * r.residualImpact > maxAcceptable).length;
+
+  const deliveries = [];
+  if (appetiteBreaches > 0) {
+    deliveries.push(
+      await dispatchAlert(prisma, {
+        eventType: "RISK_APPETITE_BREACH",
+        title: `Risk Appetite Breach Alert (${appetiteBreaches})`,
+        message: `${appetiteBreaches} open risk(s) exceed the configured residual risk appetite threshold (${maxAcceptable}).`,
+        severity: "CRITICAL",
+        entityType: "PORTFOLIO",
+        entityId: "RISK_APPETITE",
+      }),
+    );
+  }
+  if (overdueAppraisals > 0) {
+    deliveries.push(
+      await dispatchAlert(prisma, {
+        eventType: "APPRAISAL_OVERDUE",
+        title: `Overdue AAEF Appraisals (${overdueAppraisals})`,
+        message: `${overdueAppraisals} agent AAEF appraisal(s) are past their due date and require assessment.`,
+        severity: "WARNING",
+        entityType: "PORTFOLIO",
+        entityId: "AAEF_APPRAISAL",
+      }),
+    );
+  }
+  if (overdueActions > 0 || (appetiteBreaches === 0 && overdueAppraisals === 0)) {
+    deliveries.push(
+      await dispatchAlert(prisma, {
+        eventType: "ACTION_OVERDUE",
+        title: "Aegis Governance Digest",
+        message: `Portfolio scan: ${appetiteBreaches} risk appetite breach(es), ${overdueActions} overdue action(s), ${overdueAppraisals} overdue AAEF appraisal(s).`,
+        severity: appetiteBreaches > 0 || overdueActions > 0 ? "WARNING" : "INFO",
+        entityType: "PORTFOLIO",
+        entityId: "DIGEST",
+      }),
+    );
+  }
+
+  return {
+    digest: { appetiteBreaches, overdueActions, overdueAppraisals },
+    deliveries,
+  };
 }

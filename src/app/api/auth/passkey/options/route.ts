@@ -3,14 +3,6 @@ import { prisma } from "@/lib/prisma";
 import { generateWebAuthnChallenge, getRpInfo } from "@/lib/auth/passkey";
 
 export async function POST(request: Request) {
-  let email: string | undefined;
-  try {
-    const body = (await request.json()) as { email?: string };
-    email = typeof body?.email === "string" && body.email.trim() ? body.email.trim().toLowerCase() : undefined;
-  } catch {
-    email = undefined;
-  }
-
   const { rpId } = getRpInfo(request);
   const challenge = generateWebAuthnChallenge();
 
@@ -22,19 +14,6 @@ export async function POST(request: Request) {
     },
   });
 
-  let allowCredentials: Array<{ id: string; type: "public-key" }> = [];
-  if (email) {
-    const user = await prisma.user.findUnique({
-      where: { email },
-      include: { webAuthnCredentials: { select: { credentialId: true } } },
-    });
-    if (user) {
-      allowCredentials = user.webAuthnCredentials.map((c) => ({
-        id: c.credentialId,
-        type: "public-key" as const,
-      }));
-    }
-  }
-
-  return NextResponse.json({ challenge, rpId, allowCredentials });
+  // Return empty allowCredentials (resident/discoverable credentials) to prevent email-based credential enumeration
+  return NextResponse.json({ challenge, rpId, allowCredentials: [] });
 }

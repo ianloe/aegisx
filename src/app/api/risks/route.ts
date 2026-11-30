@@ -64,8 +64,12 @@ export async function POST(request: Request) {
   }
 
   const data = parsed.data;
-  const count = await prisma.risk.count();
-  const riskCode = data.riskCode?.trim() || `RSK-${String(count + 1).padStart(3, "0")}`;
+  let riskCode = data.riskCode?.trim();
+  if (!riskCode) {
+    const seqRows = await prisma.$queryRaw<Array<{ n: number }>>`SELECT nextval('risk_code_seq')::int AS n`;
+    const nextNum = seqRows[0]?.n ?? 1;
+    riskCode = `RSK-${String(nextNum).padStart(3, "0")}`;
+  }
 
   const created = await prisma.$transaction(async (tx) => {
     const risk = await tx.risk.create({

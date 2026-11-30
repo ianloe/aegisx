@@ -48,3 +48,20 @@ export function hasPermission(role: RoleCode, permission: Permission): boolean {
 export function canWrite(role: RoleCode): boolean {
   return role !== "EXECUTIVE" && role !== "AUDITOR";
 }
+
+export function canAccessAssetForWrite(
+  user: { id: string; role: RoleCode; businessUnitId: string | null },
+  asset: { ownerId: string | null; overseerId?: string | null; businessUnitId: string },
+): boolean {
+  if (user.role === "ADMIN" || user.role === "GOVERNANCE_OFFICE") {
+    return true;
+  }
+  if (user.role === "ASSET_OWNER") {
+    return (
+      asset.ownerId === user.id ||
+      asset.overseerId === user.id ||
+      (user.businessUnitId !== null && asset.businessUnitId === user.businessUnitId)
+    );
+  }
+  return false;
+}

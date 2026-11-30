@@ -35,6 +35,18 @@ services:
       INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-admin@example.org}
       INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:?INITIAL_ADMIN_PASSWORD must be set}
       UPLOAD_DIR: ${UPLOAD_DIR:-/app/uploads}
+      APP_ORIGIN: ${APP_ORIGIN:-}
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-}
+      ALLOW_INSECURE_HTTP: ${ALLOW_INSECURE_HTTP:-false}
+      ALLOW_LOCAL_WEBHOOKS: ${ALLOW_LOCAL_WEBHOOKS:-false}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      SEED_ENABLE_DEMO_USERS: ${SEED_ENABLE_DEMO_USERS:-false}
+      SSO_ENABLED: ${SSO_ENABLED:-false}
+      SSO_PROVIDER_NAME: ${SSO_PROVIDER_NAME:-Enterprise SSO (OIDC)}
+      SSO_ISSUER_URL: ${SSO_ISSUER_URL:-}
+      SSO_CLIENT_ID: ${SSO_CLIENT_ID:-}
+      SSO_CLIENT_SECRET: ${SSO_CLIENT_SECRET:-}
     volumes:
       - evidence_uploads:/app/uploads
     healthcheck:

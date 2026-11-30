@@ -219,7 +219,9 @@ export function TrainingPortalClient({
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) setCompletedLabs(parsed);
+        if (Array.isArray(parsed)) {
+          queueMicrotask(() => setCompletedLabs(parsed));
+        }
       }
     } catch {
       // Ignore storage read errors
@@ -333,7 +335,7 @@ export function TrainingPortalClient({
               <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
                 <li>Verify <code>/api/health</code> returns <code>database: connected</code> and demo data is seeded.</li>
                 <li>Pre-configure a test LLM key in <code>/admin</code> (AI Insights) and test Slack/Telegram webhook.</li>
-                <li><strong>401 on telemetry</strong>: Generate a fresh <code>agx_live_...</code> token in <code>/integrations</code>.</li>
+                <li><strong>401 on telemetry</strong>: Generate a fresh <code>aegis_...</code> token in <code>/integrations</code>.</li>
                 <li><strong>404 on telemetry</strong>: Verify exact <code>assetCode</code> (e.g. <code>AI-001</code>).</li>
                 <li><strong>400 on AI Insights</strong>: Enable the provider and save in <code>/admin</code>.</li>
               </ul>

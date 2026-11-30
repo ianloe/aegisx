@@ -77,8 +77,12 @@ export function verifyWebAuthnAssertion(params: {
 
     const flags = authData[32];
     const userPresent = (flags & 0x01) !== 0;
+    const userVerified = (flags & 0x04) !== 0;
     if (!userPresent) {
       return { valid: false, newCounter: 0, error: "User presence flag not set." };
+    }
+    if (!userVerified) {
+      return { valid: false, newCounter: 0, error: "User verification flag not set." };
     }
 
     const newCounter = authData.readUInt32BE(33);

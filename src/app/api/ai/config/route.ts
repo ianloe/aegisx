@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
+import { encryptSecret } from "@/lib/security/secret-crypto";
 import {
   AI_PROVIDER_CONFIG_KEY,
   AiProviderConfig,
@@ -76,16 +77,21 @@ export async function PATCH(request: Request) {
     }
   }
 
+  const storedConfig: AiProviderConfig = {
+    ...nextConfig,
+    apiKey: nextConfig.apiKey ? encryptSecret(nextConfig.apiKey) : "",
+  };
+
   await prisma.governanceConfig.upsert({
     where: { key: AI_PROVIDER_CONFIG_KEY },
     update: {
-      valueJson: nextConfig as unknown as object,
+      valueJson: storedConfig as unknown as object,
       description: "BYO-AI provider settings for Aegis AI Insights",
       updatedById: session.id,
     },
     create: {
       key: AI_PROVIDER_CONFIG_KEY,
-      valueJson: nextConfig as unknown as object,
+      valueJson: storedConfig as unknown as object,
       description: "BYO-AI provider settings for Aegis AI Insights",
       updatedById: session.id,
     },

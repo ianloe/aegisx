@@ -37,7 +37,7 @@ This guide equips trainers and AI Governance leads to deliver structured, hands-
 | 02:50 - 03:00 | Knowledge Check Quiz & Q&A | All | Workbook Section 4 |
 
 ### Option B: 60-Minute Engineering & SecOps Deep Dive
-Focus on **Lab 4** (SASE/DNS/IdP ingestion to `/api/discovery/ingest`), **Lab 5** (`GET /api/assets/[id]/gate` kill-switch, `POST /api/telemetry/pydantic` OTLP, `POST /api/telemetry/mcp-a2a` tool/hop enforcement, `GUARDRAIL_EVENT`), and **Lab 6** (`agx_live_...` key rotation and Telegram/Webhook alerts).
+Focus on **Lab 4** (SASE/DNS/IdP ingestion to `/api/discovery/ingest`), **Lab 5** (`GET /api/assets/[id]/gate` kill-switch, `POST /api/telemetry/pydantic` OTLP, `POST /api/telemetry/mcp-a2a` tool/hop enforcement, `GUARDRAIL_EVENT`), and **Lab 6** (`aegis_...` key rotation and Telegram/Webhook alerts).
 
 ---
 
@@ -75,7 +75,7 @@ Focus on **Lab 4** (SASE/DNS/IdP ingestion to `/api/discovery/ingest`), **Lab 5*
 
 | Symptom | Likely Cause | Fix |
 | :--- | :--- | :--- |
-| **401 on telemetry `curl` test** | Missing or revoked `agx_live_...` Bearer token | Generate a new token in `/integrations` and copy the full `agx_live_...` string immediately. |
+| **401 on telemetry `curl` test** | Missing or revoked `aegis_...` Bearer token | Generate a new token in `/integrations` and copy the full `aegis_...` string immediately. |
 | **404 on telemetry ingest** | `assetCode` does not match an existing asset | Check exact `assetCode` in `/assets` (for example `AI-001`, not `AST-001`). |
 | **AI Insights returns 400 ("disabled")** | BYO-AI provider not enabled or key missing | Open `/admin -> AI Insights (BYO LLM)`, enter key, run **Test Connection**, tick **Enable**, and **Save**. |
 | **Participants cannot see `/admin` or `/integrations`** | Signed in with non-Admin role (e.g. `ASSESSOR` or `EXECUTIVE`) | Expected RBAC behaviour; use `/admin` only for Administrator / Governance Office tracks. |
@@ -85,6 +85,6 @@ Focus on **Lab 4** (SASE/DNS/IdP ingestion to `/api/discovery/ingest`), **Lab 5*
 
 ## 5. Post-Training Rollout Checklist
 1. Export or back up the clean production database (`./scripts/backup.sh`).
-2. Issue scoped `agx_live_...` telemetry keys per environment (Staging vs Production).
+2. Issue scoped `aegis_...` telemetry keys per environment (Staging vs Production).
 3. Configure at least one alert channel (Slack, Teams, or Telegram) for `AAEF_PROFILE_DOWNGRADE`, `SHADOW_AI_DETECTED`, and `UNAPPROVED_MCP_OR_A2A`.
 4. Have each Business Unit complete their **Acceptable AI Use Policy (AUP) Attestation** in `/assurance`.

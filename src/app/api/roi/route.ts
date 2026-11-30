@@ -3,6 +3,7 @@ import { z } from "zod";
 import { BenefitCategory, CostCategory, Currency, ValueConfidence } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { canAccessAssetForWrite } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 
 const createRoiEntrySchema = z.discriminatedUnion("type", [
@@ -41,6 +42,13 @@ export async function POST(request: Request) {
   }
 
   const data = parsed.data;
+  const targetAsset = await prisma.aIAsset.findUnique({ where: { id: data.assetId } });
+  if (!targetAsset) {
+    return NextResponse.json({ error: "AI asset not found." }, { status: 404 });
+  }
+  if (!canAccessAssetForWrite(auth.session, targetAsset)) {
+    return NextResponse.json({ error: "You do not have permission to log ROI entries for assets outside your ownership or business unit." }, { status: 403 });
+  }
   if (data.type === "COST") {
     const created = await prisma.$transaction(async (tx) => {
       const item = await tx.costItem.create({

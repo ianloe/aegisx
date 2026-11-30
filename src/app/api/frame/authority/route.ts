@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AuthorityDecisionType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { canAccessAssetForWrite } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 
 export async function GET(request: Request) {
@@ -45,6 +46,14 @@ export async function POST(request: Request) {
   const parsed = publishAuthoritySchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid authority matrix payload.", details: parsed.error.flatten() }, { status: 400 });
+  }
+
+  const targetAsset = await prisma.aIAsset.findUnique({ where: { id: parsed.data.assetId } });
+  if (!targetAsset) {
+    return NextResponse.json({ error: "AI asset not found." }, { status: 404 });
+  }
+  if (!canAccessAssetForWrite(auth.session, targetAsset)) {
+    return NextResponse.json({ error: "You do not have permission to modify authority rules for assets outside your ownership or business unit." }, { status: 403 });
   }
 
   const latest = await prisma.authorityRule.findFirst({

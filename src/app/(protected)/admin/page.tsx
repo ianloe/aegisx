@@ -5,6 +5,8 @@ import { requirePageSession } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/rbac";
 import { getSsoConfig } from "@/lib/auth/sso";
 import { AI_PROVIDER_CONFIG_KEY, AiProviderConfig, maskAiConfig } from "@/lib/ai/provider-client";
+import { maskSecretValue } from "@/lib/security/url-guard";
+import { decryptSecret } from "@/lib/security/secret-crypto";
 import { AdminClient } from "@/components/admin/AdminClient";
 
 export const dynamic = "force-dynamic";
@@ -54,6 +56,15 @@ export default async function AdminPage() {
     | undefined;
   const initialAiConfig = maskAiConfig(rawAiCfg);
 
+  const canEdit = hasPermission(role, "admin:config");
+  const safeAlertRules = canEdit
+    ? alertRules.map((r) => ({ ...r, webhookUrl: decryptSecret(r.webhookUrl) || null }))
+    : alertRules.map((r) => ({
+        ...r,
+        webhookUrl: maskSecretValue(decryptSecret(r.webhookUrl)),
+        telegramChatId: r.telegramChatId ? "Configured" : null,
+      }));
+
   return (
     <div className="space-y-6">
       <div>
@@ -77,7 +88,7 @@ export default async function AdminPage() {
         initialUsers={users}
         roles={roles}
         businessUnits={businessUnits}
-        initialAlertRules={alertRules}
+        initialAlertRules={safeAlertRules}
         initialTelemetryKeys={telemetryKeys.map((k) => ({
           ...k,
           lastUsedAt: k.lastUsedAt ? k.lastUsedAt.toISOString() : null,
@@ -85,7 +96,7 @@ export default async function AdminPage() {
         }))}
         assets={assets}
         ssoConfig={ssoConfig}
-        canEdit={hasPermission(role, "admin:config")}
+        canEdit={canEdit}
       />
     </div>
   );

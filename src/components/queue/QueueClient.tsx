@@ -117,7 +117,7 @@ export function QueueClient({
     }
   }
 
-  const now = Date.now();
+  const [now] = useState(() => Date.now());
 
   return (
     <div className="space-y-6">

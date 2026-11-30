@@ -85,7 +85,7 @@ export function AppShell({ user, children }: { user: ShellUser; children: React.
     const saved = localStorage.getItem("aegisx_theme");
     const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
     const isDark = saved ? saved === "dark" : prefersDark;
-    setDark(isDark);
+    queueMicrotask(() => setDark(isDark));
     document.documentElement.classList.toggle("dark", isDark);
 
     fetch("/api/alerts")

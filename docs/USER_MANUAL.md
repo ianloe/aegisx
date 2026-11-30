@@ -96,7 +96,7 @@ Aegis organises all governance around a central **AI Asset Register**, using **F
 
 - **Admin Config (`/admin`)**: Form-based editing for Parameters & Appetite, Business Units CRUD, FRAME Criteria & Rubrics, AAEF Profile Rules, Users & Roles, and **AI Insights (BYO LLM)** (OpenRouter, Gemini, Claude, OpenAI, or Custom OpenAI-compatible endpoints with live connection testing for `/`, `/shadow-ai`, and `/assurance` briefings).
 - **API & Integrations (`/integrations`)**:
-  - Generate/revoke Bearer tokens (`agx_live_...`) for:
+  - Generate/revoke Bearer tokens (`aegis_...`) for:
     - `POST /api/telemetry/ingest`: `BOUNDARY_BREACH`, `ROI_METRIC`, and `GUARDRAIL_EVENT` blocks (prompt injection, PII leaks, toxicity).
     - `POST /api/telemetry/pydantic`: Native **PydanticAI** run payloads and **Pydantic Logfire OTLP** (`resourceSpans`) telemetry.
     - `POST /api/telemetry/mcp-a2a`: Runtime MCP tool invocations and A2A peer delegations.
@@ -109,7 +109,7 @@ Aegis organises all governance around a central **AI Asset Register**, using **F
 
 Aegis captures unregistered AI usage by ingesting aggregated network and identity feeds and turning detections into a governed triage workflow:
 
-1. **Feed Sources (`POST /api/discovery/ingest`)**: Forward aggregated events from **SASE/SWG** (Zscaler, Netskope, Cloudflare Gateway), **DNS Resolver logs** (Cisco Umbrella, Infoblox, Route53), **IdP/OAuth grants** (Okta, Entra ID), **Cloud**, or **Expense** feeds using a `Bearer agx_live_...` key.
+1. **Feed Sources (`POST /api/discovery/ingest`)**: Forward aggregated events from **SASE/SWG** (Zscaler, Netskope, Cloudflare Gateway), **DNS Resolver logs** (Cisco Umbrella, Infoblox, Route53), **IdP/OAuth grants** (Okta, Entra ID), **Cloud**, or **Expense** feeds using a `Bearer aegis_...` key.
 2. **Payload & Catalogue Matching**: Submit `{ domain, source, businessUnit, requestCount, bytesUploaded, uniqueUsers }` (or `{ events: [...] }`). Aegis normalises hostnames and matches them against 35+ known AI providers. Use `onlyKnownAi: true` when forwarding unfiltered DNS/SASE traffic.
 3. **Deduplication & Alerts**: Records deduplicate by `(domain, businessUnit, source)`, accumulating `requestCount` and `bytesUploaded`. New discoveries (and any traffic hitting a `BLOCKED` domain) trigger `SHADOW_AI_DETECTED` alerts to In-App, Slack/Teams, or Telegram.
 4. **Triage (`/shadow-ai` & `/` KPI Tile)**: Filter by source or status, then **Promote** (creates a new `AIAsset` in `IDEA` stage and marks `SANCTIONED`), **Block**, or **Dismiss**.

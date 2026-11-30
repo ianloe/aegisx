@@ -45,4 +45,51 @@ describe("MCP & A2A Policy Evaluation", () => {
     expect(badSkill.allowed).toBe(false);
     expect(badSkill.reason).toContain("wire_funds");
   });
+
+  it("denies empty tool/skill lists, missing HITL approval, and disallowed PII sharing", () => {
+    expect(
+      evaluateMcpCall(
+        { serverName: "empty-mcp", isApproved: true, allowedTools: [], requiresHitl: false },
+        "empty-mcp",
+        "anything",
+      ).allowed,
+    ).toBe(false);
+
+    expect(
+      evaluateMcpCall(
+        { serverName: "hitl-mcp", isApproved: true, allowedTools: ["transfer"], requiresHitl: true },
+        "hitl-mcp",
+        "transfer",
+        false,
+      ).allowed,
+    ).toBe(false);
+
+    expect(
+      evaluateMcpCall(
+        { serverName: "hitl-mcp", isApproved: true, allowedTools: ["transfer"], requiresHitl: true },
+        "hitl-mcp",
+        "transfer",
+        true,
+      ).allowed,
+    ).toBe(true);
+
+    expect(
+      evaluateA2aCall(
+        { targetName: "AI-003", isApproved: true, allowedSkills: [], maxHopDepth: 2, allowPiiSharing: false },
+        "AI-003",
+        "any_skill",
+        1,
+      ).allowed,
+    ).toBe(false);
+
+    expect(
+      evaluateA2aCall(
+        { targetName: "AI-003", isApproved: true, allowedSkills: ["summarize"], maxHopDepth: 2, allowPiiSharing: false },
+        "AI-003",
+        "summarize",
+        1,
+        true,
+      ).allowed,
+    ).toBe(false);
+  });
 });
