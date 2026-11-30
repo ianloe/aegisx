@@ -35,7 +35,7 @@ DATABASE_URL="$OWNER_DB_URL" node ./prisma/seed.cjs
 
 if [ -n "$APP_DB_USER" ] && [ -n "$APP_DB_PASSWORD" ] && [ -n "$MIGRATION_DATABASE_URL" ]; then
   ESCAPED_PW=$(printf '%s' "$APP_DB_PASSWORD" | sed "s/'/''/g")
-  printf "ALTER ROLE \"%s\" WITH LOGIN PASSWORD '%s';\n" "$APP_DB_USER" "$ESCAPED_PW" | DATABASE_URL="$OWNER_DB_URL" prisma db execute --stdin >/dev/null
+  printf "ALTER ROLE \"%s\" WITH LOGIN PASSWORD '%s';\n" "$APP_DB_USER" "$ESCAPED_PW" | prisma db execute --url "$OWNER_DB_URL" --stdin >/dev/null
 fi
 
 echo "{\"level\":\"info\",\"msg\":\"Starting AI Governance Command Centre...\"}"
