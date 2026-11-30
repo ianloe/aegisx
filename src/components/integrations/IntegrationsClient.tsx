@@ -56,7 +56,7 @@ export function IntegrationsClient({
   const [alertRules, setAlertRules] = useState<AlertRuleRow[]>(initialAlertRules);
   const [telemetryKeys, setTelemetryKeys] = useState<TelemetryKeyRow[]>(initialTelemetryKeys);
   const [newKeyName, setNewKeyName] = useState("");
-  const [newKeyAssetScopes, setNewKeyAssetScopes] = useState<string[]>(["*"]);
+  const [newKeyAssetScopes, setNewKeyAssetScopes] = useState<string[]>([]);
   const [createdPlaintextKey, setCreatedPlaintextKey] = useState<string | null>(null);
   const [simAssetCode, setSimAssetCode] = useState(assets[0]?.assetCode || "");
   const [simAmount, setSimAmount] = useState("1250");
@@ -156,14 +156,16 @@ except (UsageLimitExceeded, UnexpectedModelBehavior) as exc:
                   setStatusMsg(null);
                   setErrorMsg(null);
                   setCreatedPlaintextKey(null);
-                  const allowedAssetCodes =
-                    newKeyAssetScopes.length > 0 ? newKeyAssetScopes : ["*"];
+                  if (newKeyAssetScopes.length === 0) {
+                    setErrorMsg("Please select at least one asset or deliberately choose All assets (*).");
+                    return;
+                  }
                   const res = await fetch("/api/telemetry/keys", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
                       name: newKeyName,
-                      allowedAssetCodes,
+                      allowedAssetCodes: newKeyAssetScopes,
                     }),
                   });
                   const data = await res.json();
@@ -171,7 +173,7 @@ except (UsageLimitExceeded, UnexpectedModelBehavior) as exc:
                     setTelemetryKeys((prev) => [data.key, ...prev]);
                     setCreatedPlaintextKey(data.plaintextToken);
                     setNewKeyName("");
-                    setNewKeyAssetScopes(["*"]);
+                    setNewKeyAssetScopes([]);
                     setStatusMsg(`Created telemetry API key "${data.key.name}".`);
                   } else {
                     setErrorMsg(data.error || "Failed to create API key.");
@@ -187,20 +189,20 @@ except (UsageLimitExceeded, UnexpectedModelBehavior) as exc:
                     value={newKeyName}
                     onChange={(e) => setNewKeyName(e.target.value)}
                   />
-                  <Button type="submit">Generate Key</Button>
+                  <Button type="submit" disabled={newKeyAssetScopes.length === 0}>
+                    Generate Key
+                  </Button>
                 </div>
                 <div className="rounded-md border border-input bg-background p-2">
                   <div className="text-[11px] font-medium text-muted-foreground mb-1">
-                    Allowed asset scope (select All or one/more specific assets)
+                    Allowed asset scope (required: choose All assets or specific asset codes)
                   </div>
                   <div className="flex flex-wrap gap-2 max-h-24 overflow-y-auto text-xs">
                     <label className="inline-flex items-center gap-1 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={newKeyAssetScopes.includes("*")}
-                        onChange={(e) =>
-                          setNewKeyAssetScopes(e.target.checked ? ["*"] : assets[0] ? [assets[0].assetCode] : ["*"])
-                        }
+                        onChange={(e) => setNewKeyAssetScopes(e.target.checked ? ["*"] : [])}
                       />
                       <span>All assets (*)</span>
                     </label>
@@ -216,7 +218,7 @@ except (UsageLimitExceeded, UnexpectedModelBehavior) as exc:
                               const next = e.target.checked
                                 ? [...current, a.assetCode]
                                 : current.filter((c) => c !== a.assetCode);
-                              setNewKeyAssetScopes(next.length > 0 ? next : ["*"]);
+                              setNewKeyAssetScopes(next);
                             }}
                           />
                           <span>{a.assetCode}</span>

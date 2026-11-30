@@ -34,7 +34,7 @@ export async function GET() {
 
 const createKeySchema = z.object({
   name: z.string().trim().min(2).max(80),
-  allowedAssetCodes: z.array(z.string().trim().min(1)).min(1).default(["*"]),
+  allowedAssetCodes: z.array(z.string().trim().min(1)).min(1),
   expiresInDays: z.number().int().min(1).max(3650).default(90),
   maxBenefitAmount: z.number().positive().max(100_000_000).optional(),
 });
@@ -46,7 +46,33 @@ export async function POST(request: Request) {
   const body = await request.json();
   const parsed = createKeySchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid telemetry key configuration." }, { status: 400 });
+    return NextResponse.json(
+      { error: "Invalid telemetry key configuration. An explicit asset scope is required." },
+      { status: 400 },
+    );
+  }
+
+  const normalizedCodes = Array.from(new Set(parsed.data.allowedAssetCodes));
+  if (normalizedCodes.includes("*") && normalizedCodes.length > 1) {
+    return NextResponse.json(
+      { error: "Specify either '*' (all assets) or specific asset codes, not both." },
+      { status: 400 },
+    );
+  }
+  const specificCodes = normalizedCodes.filter((c) => c !== "*");
+  if (specificCodes.length > 0) {
+    const matchedAssets = await prisma.aIAsset.findMany({
+      where: { assetCode: { in: specificCodes } },
+      select: { assetCode: true },
+    });
+    const foundSet = new Set(matchedAssets.map((a) => a.assetCode));
+    const unknown = specificCodes.filter((c) => !foundSet.has(c));
+    if (unknown.length > 0) {
+      return NextResponse.json(
+        { error: `Unknown asset code(s): ${unknown.join(", ")}.` },
+        { status: 400 },
+      );
+    }
   }
 
   const rawSecret = `aegis_${crypto.randomBytes(24).toString("hex")}`;
@@ -62,7 +88,7 @@ export async function POST(request: Request) {
         name: parsed.data.name,
         keyPrefix,
         keyHash,
-        allowedAssetCodes: parsed.data.allowedAssetCodes,
+        allowedAssetCodes: normalizedCodes,
         expiresAt,
         maxBenefitAmount: parsed.data.maxBenefitAmount ?? null,
         createdById: auth.session.id,
