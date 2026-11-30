@@ -33,6 +33,15 @@ export default async function RisksPage() {
       orderBy: { riskCode: "asc" },
     }),
     prisma.control.findMany({
+      where:
+        role === "ASSET_OWNER"
+          ? {
+              OR: [
+                { ownerId: session.id },
+                { risks: { some: { risk: { asset: assetWhere } } } },
+              ],
+            }
+          : undefined,
       include: {
         owner: { select: { name: true } },
         mappings: {

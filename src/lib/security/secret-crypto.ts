@@ -34,12 +34,27 @@ export function validateSecretConfig(): void {
   }
 }
 
-function getKey(): Buffer {
-  return crypto.createHash("sha256").update(`aegis-secret-encryption-v1:${getRawSecretMaterial()}`).digest();
+function deriveV1Key(material: string): Buffer {
+  return crypto.createHash("sha256").update(`aegis-secret-encryption-v1:${material}`).digest();
 }
 
-function getLegacyKey(): Buffer {
-  return crypto.createHash("sha256").update(getRawSecretMaterial()).digest();
+function deriveLegacyKey(material: string): Buffer {
+  return crypto.createHash("sha256").update(material).digest();
+}
+
+function getKey(): Buffer {
+  return deriveV1Key(getRawSecretMaterial());
+}
+
+function getDecryptionKeys(): Buffer[] {
+  const primary = getRawSecretMaterial();
+  const keys = [deriveV1Key(primary), deriveLegacyKey(primary)];
+  const encKey = process.env.ENCRYPTION_KEY?.trim();
+  const sessSecret = process.env.SESSION_SECRET?.trim();
+  if (encKey && sessSecret && sessSecret !== primary) {
+    keys.push(deriveV1Key(sessSecret), deriveLegacyKey(sessSecret));
+  }
+  return keys;
 }
 
 function decryptWithKey(rest: string, key: Buffer): string {
@@ -71,13 +86,12 @@ export function decryptSecret(stored: string | null | undefined): string {
     return stored;
   }
   const rest = stored.slice(PREFIX.length);
-  try {
-    return decryptWithKey(rest, getKey());
-  } catch {
+  for (const key of getDecryptionKeys()) {
     try {
-      return decryptWithKey(rest, getLegacyKey());
+      return decryptWithKey(rest, key);
     } catch {
-      return "";
+      // Try next fallback key (legacy derivation or prior SESSION_SECRET before ENCRYPTION_KEY rotation)
     }
   }
+  return "";
 }

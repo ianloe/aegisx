@@ -110,6 +110,7 @@ import { PATCH as patchAppraisal } from "../../app/api/aaef/appraisals/route";
 import { POST as postPasskeyOptions } from "../../app/api/auth/passkey/options/route";
 import { isAssetAllowedForKey } from "../auth/telemetry-key";
 import { assetReadScopeWhere, canAccessAssetForRead } from "../rbac";
+import { decryptSecret, encryptSecret } from "../security/secret-crypto";
 import { generateTotpCode, generateTotpSecret, verifyTotpCodeWithStep } from "../auth/mfa";
 import { getClientIp } from "../auth/rate-limit";
 
@@ -499,5 +500,23 @@ describe("Security Controls on API Routes", () => {
     expect(assetReadScopeWhere({ id: "u-gov", role: "GOVERNANCE_OFFICE", businessUnitId: null })).toEqual({});
     expect(canAccessAssetForRead(owner, { ownerId: "u-sg", overseerId: null, businessUnitId: "bu-sg" })).toBe(false);
     expect(canAccessAssetForRead(owner, { ownerId: "u-sg", overseerId: null, businessUnitId: "bu-uk" })).toBe(true);
+  });
+
+  it("decrypts secrets encrypted under SESSION_SECRET after ENCRYPTION_KEY is added", () => {
+    const prevEnc = process.env.ENCRYPTION_KEY;
+    const prevSess = process.env.SESSION_SECRET;
+    try {
+      delete process.env.ENCRYPTION_KEY;
+      process.env.SESSION_SECRET = "a".repeat(64);
+      const cipher = encryptSecret("totp-secret-value");
+
+      process.env.ENCRYPTION_KEY = "b".repeat(64);
+      expect(decryptSecret(cipher)).toBe("totp-secret-value");
+    } finally {
+      if (prevEnc === undefined) delete process.env.ENCRYPTION_KEY;
+      else process.env.ENCRYPTION_KEY = prevEnc;
+      if (prevSess === undefined) delete process.env.SESSION_SECRET;
+      else process.env.SESSION_SECRET = prevSess;
+    }
   });
 });

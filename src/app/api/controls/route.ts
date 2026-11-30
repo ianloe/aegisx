@@ -3,14 +3,27 @@ import { z } from "zod";
 import { ControlEffectiveness, MappingCoverage } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { assetReadScopeWhere } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 
 export async function GET() {
   const auth = await requireApiSession("assets:read");
   if (auth.error) return auth.error;
 
+  const assetWhere = assetReadScopeWhere(auth.session);
+  const controlWhere =
+    auth.session.role === "ASSET_OWNER"
+      ? {
+          OR: [
+            { ownerId: auth.session.id },
+            { risks: { some: { risk: { asset: assetWhere } } } },
+          ],
+        }
+      : undefined;
+
   const [controls, frameworks] = await Promise.all([
     prisma.control.findMany({
+      where: controlWhere,
       include: {
         owner: { select: { id: true, name: true } },
         mappings: {
@@ -18,7 +31,10 @@ export async function GET() {
             requirement: { include: { framework: true } },
           },
         },
-        risks: { include: { risk: { select: { id: true, riskCode: true, title: true } } } },
+        risks: {
+          where: auth.session.role === "ASSET_OWNER" ? { risk: { asset: assetWhere } } : undefined,
+          include: { risk: { select: { id: true, riskCode: true, title: true } } },
+        },
       },
       orderBy: { controlCode: "asc" },
     }),

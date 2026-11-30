@@ -3,21 +3,42 @@ import { z } from "zod";
 import { AlertChannel } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
-import { canWrite, hasPermission } from "@/lib/rbac";
+import { assetReadScopeWhere, canWrite, hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 import { runGovernanceDigestAlerts } from "@/lib/governance/alerts";
 import { maskSecretValue, validateSafeHttpUrl } from "@/lib/security/url-guard";
 import { decryptSecret, encryptSecret } from "@/lib/security/secret-crypto";
+
+async function getAlertDeliveryScopeWhere(session: {
+  id: string;
+  role: "ADMIN" | "GOVERNANCE_OFFICE" | "ASSET_OWNER" | "ASSESSOR" | "EXECUTIVE" | "AUDITOR";
+  businessUnitId: string | null;
+}) {
+  if (session.role !== "ASSET_OWNER") return {};
+  const assets = await prisma.aIAsset.findMany({
+    where: assetReadScopeWhere(session),
+    select: { id: true },
+  });
+  const allowedAssetIds = assets.map((a) => a.id);
+  return {
+    OR: [
+      { entityType: null },
+      { entityId: null },
+      { entityType: "ASSET", entityId: { in: allowedAssetIds } },
+    ],
+  };
+}
 
 export async function GET() {
   const auth = await requireApiSession("assets:read");
   if (auth.error) return auth.error;
 
   const isAdmin = hasPermission(auth.session.role, "admin:config");
+  const deliveryWhere = await getAlertDeliveryScopeWhere(auth.session);
   const [rules, deliveries, unreadCount] = await Promise.all([
     prisma.alertRule.findMany({ orderBy: { eventType: "asc" } }),
-    prisma.alertDelivery.findMany({ orderBy: { createdAt: "desc" }, take: 30 }),
-    prisma.alertDelivery.count({ where: { isRead: false } }),
+    prisma.alertDelivery.findMany({ where: deliveryWhere, orderBy: { createdAt: "desc" }, take: 30 }),
+    prisma.alertDelivery.count({ where: { ...deliveryWhere, isRead: false } }),
   ]);
 
   const safeRules = isAdmin
@@ -61,10 +82,14 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: "Read-only roles cannot modify alert state." }, { status: 403 });
     }
 
+    const deliveryWhere = await getAlertDeliveryScopeWhere(auth.session);
     if (parsed.data.markAllRead) {
-      await prisma.alertDelivery.updateMany({ where: { isRead: false }, data: { isRead: true } });
+      await prisma.alertDelivery.updateMany({ where: { ...deliveryWhere, isRead: false }, data: { isRead: true } });
     } else if (parsed.data.deliveryId) {
-      await prisma.alertDelivery.update({ where: { id: parsed.data.deliveryId }, data: { isRead: true } });
+      await prisma.alertDelivery.updateMany({
+        where: { ...deliveryWhere, id: parsed.data.deliveryId },
+        data: { isRead: true },
+      });
     }
     return NextResponse.json({ ok: true });
   }
