@@ -13,6 +13,7 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
     "prisma/seed.cjs",
+    "prisma/reencrypt-secrets.cjs",
   ]),
 ]);
 
