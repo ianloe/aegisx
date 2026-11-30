@@ -29,7 +29,10 @@ services:
       - "127.0.0.1:${APP_PORT:-3000}:3000"
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgresql://${POSTGRES_USER:-aegisx}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-aegisx_governance}?schema=public
+      MIGRATION_DATABASE_URL: postgresql://${POSTGRES_USER:-aegisx}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-aegisx_governance}?schema=public
+      APP_DB_USER: ${APP_DB_USER:-aegisx_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-${POSTGRES_PASSWORD}_app}
+      DATABASE_URL: postgresql://${APP_DB_USER:-aegisx_app}:${APP_DB_PASSWORD:-${POSTGRES_PASSWORD}_app}@db:5432/${POSTGRES_DB:-aegisx_governance}?schema=public
       SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET must be set}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
       INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-admin@example.org}
@@ -44,6 +47,8 @@ services:
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       ENCRYPTION_KEY_PREVIOUS: ${ENCRYPTION_KEY_PREVIOUS:-}
       AUDIT_CHECKPOINT_AT: ${AUDIT_CHECKPOINT_AT:-}
+      AUDIT_ANCHOR_FILE: ${AUDIT_ANCHOR_FILE:-/app/audit-anchors/anchors.jsonl}
+      AUDIT_ANCHOR_URL: ${AUDIT_ANCHOR_URL:-}
       SEED_ENABLE_DEMO_USERS: ${SEED_ENABLE_DEMO_USERS:-false}
       SSO_ENABLED: ${SSO_ENABLED:-false}
       SSO_PROVIDER_NAME: ${SSO_PROVIDER_NAME:-Enterprise SSO (OIDC)}
@@ -52,6 +57,7 @@ services:
       SSO_CLIENT_SECRET: ${SSO_CLIENT_SECRET:-}
     volumes:
       - evidence_uploads:/app/uploads
+      - audit_anchors:/app/audit-anchors
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
       interval: 15s
@@ -77,6 +83,7 @@ services:
 volumes:
   postgres_data:
   evidence_uploads:
+  audit_anchors:
 
 networks:
   aegisx_net:

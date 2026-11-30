@@ -1,4 +1,6 @@
 import crypto from "crypto";
+import fs from "fs/promises";
+import path from "path";
 import { Prisma, PrismaClient } from "@prisma/client";
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
@@ -131,10 +133,65 @@ function computeLegacy8715Hash(params: {
   return crypto.createHash("sha256").update(canonical).digest("hex");
 }
 
+export interface AuditAnchorRecord {
+  anchoredAt: string;
+  entryId: string;
+  entryHash: string;
+  createdAt: string;
+}
+
 /**
- * Verifies the SHA-256 hash chain across all stored audit log entries (paginated).
- * When `checkpointAfter` (or `AUDIT_CHECKPOINT_AT`) is provided, entries older than the
- * checkpoint are checked for chain linkage while content-hash verification starts at the checkpoint.
+ * Periodically anchors the latest audit entry ID and hash to an external sink
+ * (append-only anchor log file and/or external HTTP collector).
+ */
+export async function anchorLatestAuditEntry(
+  db: PrismaClient,
+  options: {
+    anchorFile?: string;
+    anchorUrl?: string;
+  } = {},
+): Promise<AuditAnchorRecord | null> {
+  const latest = await db.auditLogEntry.findFirst({
+    where: { entryHash: { not: null } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { id: true, entryHash: true, createdAt: true },
+  });
+  if (!latest || !latest.entryHash) return null;
+
+  const record: AuditAnchorRecord = {
+    anchoredAt: new Date().toISOString(),
+    entryId: latest.id,
+    entryHash: latest.entryHash,
+    createdAt: latest.createdAt.toISOString(),
+  };
+
+  const anchorFile = options.anchorFile ?? process.env.AUDIT_ANCHOR_FILE?.trim();
+  if (anchorFile) {
+    await fs.mkdir(path.dirname(anchorFile), { recursive: true });
+    await fs.appendFile(anchorFile, `${JSON.stringify(record)}\n`, { encoding: "utf8", flag: "a" });
+  }
+
+  const anchorUrl = options.anchorUrl ?? process.env.AUDIT_ANCHOR_URL?.trim();
+  if (anchorUrl) {
+    try {
+      await fetch(anchorUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(record),
+        redirect: "manual",
+        signal: AbortSignal.timeout(5000),
+      });
+    } catch {
+      // External collector unavailability should not crash the scheduler
+    }
+  }
+
+  return record;
+}
+
+/**
+ * Verifies the SHA-256 hash chain across all stored audit log entries (paginated),
+ * and compares stored hashes against any recorded external anchor records.
  */
 export async function verifyAuditLogChain(
   db: PrismaClient,
@@ -142,14 +199,17 @@ export async function verifyAuditLogChain(
   checkpointAfter: Date | undefined = process.env.AUDIT_CHECKPOINT_AT
     ? new Date(process.env.AUDIT_CHECKPOINT_AT)
     : undefined,
+  anchorFilePath: string | undefined = process.env.AUDIT_ANCHOR_FILE?.trim(),
 ): Promise<{
   valid: boolean;
   checked: number;
   brokenEntryId?: string;
+  anchorMismatch?: boolean;
 }> {
   let previousChainedHash: string | null = null;
   let checked = 0;
   let skip = 0;
+  const observedHashes = new Map<string, string>();
   const validCheckpoint =
     checkpointAfter && !Number.isNaN(checkpointAfter.getTime()) ? checkpointAfter : undefined;
 
@@ -167,6 +227,7 @@ export async function verifyAuditLogChain(
         continue;
       }
       checked++;
+      observedHashes.set(entry.id, entry.entryHash);
       if (previousChainedHash !== null && entry.prevHash !== previousChainedHash) {
         return { valid: false, checked, brokenEntryId: entry.id };
       }
@@ -201,6 +262,37 @@ export async function verifyAuditLogChain(
 
     if (entries.length < batchSize) break;
     skip += entries.length;
+  }
+
+  if (anchorFilePath) {
+    try {
+      const raw = await fs.readFile(anchorFilePath, "utf8");
+      for (const line of raw.split("\n")) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const anchor = JSON.parse(trimmed) as AuditAnchorRecord;
+        if (!anchor.entryId || !anchor.entryHash) continue;
+        if (validCheckpoint && anchor.createdAt) {
+          const anchorTime = new Date(anchor.createdAt).getTime();
+          if (!Number.isNaN(anchorTime) && anchorTime < validCheckpoint.getTime()) {
+            continue;
+          }
+        }
+        const storedHash = observedHashes.get(anchor.entryId);
+        if (!storedHash || storedHash !== anchor.entryHash) {
+          return {
+            valid: false,
+            checked,
+            brokenEntryId: anchor.entryId,
+            anchorMismatch: true,
+          };
+        }
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        return { valid: false, checked, anchorMismatch: true };
+      }
+    }
   }
 
   return { valid: true, checked };

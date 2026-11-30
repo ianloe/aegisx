@@ -34,7 +34,7 @@ COPY --from=builder --chown=nextjs:nodejs /app/node_modules/@prisma/client ./nod
 COPY --chown=nextjs:nodejs docker-entrypoint.sh ./docker-entrypoint.sh
 
 RUN npm install -g prisma@6.19.3 && npm cache clean --force
-RUN mkdir -p /app/uploads && chown -R nextjs:nodejs /app/uploads
+RUN mkdir -p /app/uploads /app/audit-anchors && chown -R nextjs:nodejs /app/uploads /app/audit-anchors
 
 USER nextjs
 EXPOSE 3000

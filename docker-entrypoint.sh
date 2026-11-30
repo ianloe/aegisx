@@ -24,11 +24,19 @@ if [ "$NODE_ENV" = "production" ]; then
   fi
 fi
 
+# Run migrations and idempotent seed using the owner connection string when provided.
+OWNER_DB_URL="${MIGRATION_DATABASE_URL:-$DATABASE_URL}"
+
 echo "{\"level\":\"info\",\"msg\":\"Running Prisma migrations...\"}"
-prisma migrate deploy
+DATABASE_URL="$OWNER_DB_URL" prisma migrate deploy
 
 echo "{\"level\":\"info\",\"msg\":\"Running idempotent seed...\"}"
-node ./prisma/seed.cjs
+DATABASE_URL="$OWNER_DB_URL" node ./prisma/seed.cjs
+
+if [ -n "$APP_DB_USER" ] && [ -n "$APP_DB_PASSWORD" ] && [ -n "$MIGRATION_DATABASE_URL" ]; then
+  ESCAPED_PW=$(printf '%s' "$APP_DB_PASSWORD" | sed "s/'/''/g")
+  printf "ALTER ROLE \"%s\" WITH LOGIN PASSWORD '%s';\n" "$APP_DB_USER" "$ESCAPED_PW" | DATABASE_URL="$OWNER_DB_URL" prisma db execute --stdin >/dev/null
+fi
 
 echo "{\"level\":\"info\",\"msg\":\"Starting AI Governance Command Centre...\"}"
 exec node server.js

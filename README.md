@@ -134,6 +134,15 @@ proxy_set_header X-Real-IP $remote_addr;
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 ```
 
+### Audit Log Tamper Protection & External Anchoring
+
+Migrations run as the database owner (`MIGRATION_DATABASE_URL`), whilst the application runtime connects as the non-owner, non-superuser `aegisx_app` role (`DATABASE_URL`). On `"AuditLogEntry"`, `aegisx_app` holds `SELECT` and `INSERT` privileges only—it cannot `UPDATE`, `DELETE`, `TRUNCATE`, `ALTER`, or disable `trg_audit_log_immutable`.
+
+The governance scheduler also periodically writes the latest audit entry ID and SHA-256 hash to `AUDIT_ANCHOR_FILE` and optionally `AUDIT_ANCHOR_URL`, and `verifyAuditLogChain` checks the database against those anchors.
+
+- **What this protects against:** Compromising the application runtime or its database role cannot rewrite historical audit rows, disable the immutability trigger, or silently re-chain the log without failing external anchor verification (when `AUDIT_ANCHOR_URL` ships anchors to a separate host/collector or `AUDIT_ANCHOR_FILE` is mounted append-only/shipped off-host).
+- **What this does not protect against:** Anyone holding database owner/superuser credentials (`POSTGRES_USER`) or root access on the host can still alter database tables or local files. For full off-host immutability, configure `AUDIT_ANCHOR_URL` to an external append-only log collector.
+
 ---
 
 ## 5. Replacing Placeholder Framework Content
