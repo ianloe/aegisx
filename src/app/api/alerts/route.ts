@@ -3,7 +3,7 @@ import { z } from "zod";
 import { AlertChannel } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/rbac";
+import { canWrite, hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 import { runGovernanceDigestAlerts } from "@/lib/governance/alerts";
 import { maskSecretValue, validateSafeHttpUrl } from "@/lib/security/url-guard";
@@ -57,6 +57,9 @@ export async function PATCH(request: Request) {
   if (parsed.data.action === "MARK_READ") {
     const auth = await requireApiSession("assets:read");
     if (auth.error) return auth.error;
+    if (!canWrite(auth.session.role)) {
+      return NextResponse.json({ error: "Read-only roles cannot modify alert state." }, { status: 403 });
+    }
 
     if (parsed.data.markAllRead) {
       await prisma.alertDelivery.updateMany({ where: { isRead: false }, data: { isRead: true } });

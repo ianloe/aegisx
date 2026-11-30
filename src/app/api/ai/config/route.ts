@@ -47,12 +47,26 @@ export async function PATCH(request: Request) {
   }
 
   const existing = await getStoredAiConfig();
+  const providerOrUrlChanged =
+    parsed.data.provider !== existing.provider ||
+    (parsed.data.baseUrl?.trim() || "") !== (existing.baseUrl || "");
+  if (providerOrUrlChanged && (!parsed.data.apiKey || !parsed.data.apiKey.trim()) && existing.apiKey && parsed.data.provider !== "CUSTOM_OPENAI") {
+    return NextResponse.json(
+      { error: "Re-entering the API key is required when changing the AI provider or base URL." },
+      { status: 400 },
+    );
+  }
   const nextConfig: AiProviderConfig = {
     enabled: parsed.data.enabled,
     provider: parsed.data.provider,
     model: parsed.data.model?.trim() || DEFAULT_AI_MODELS[parsed.data.provider],
     baseUrl: parsed.data.baseUrl?.trim() || "",
-    apiKey: parsed.data.apiKey && parsed.data.apiKey.trim().length > 0 ? parsed.data.apiKey.trim() : existing.apiKey,
+    apiKey:
+      parsed.data.apiKey && parsed.data.apiKey.trim().length > 0
+        ? parsed.data.apiKey.trim()
+        : providerOrUrlChanged
+          ? ""
+          : existing.apiKey,
     temperature: parsed.data.temperature,
   };
 

@@ -35,7 +35,7 @@ export async function GET() {
 const createUserSchema = z.object({
   email: z.string().email(),
   name: z.string().min(2),
-  password: z.string().min(8),
+  password: z.string().min(12),
   roleId: z.string().min(1),
   businessUnitId: z.string().nullable().optional(),
 });
@@ -93,7 +93,8 @@ const patchUserSchema = z.object({
   roleId: z.string().optional(),
   isActive: z.boolean().optional(),
   businessUnitId: z.string().nullable().optional(),
-  password: z.string().min(8).optional(),
+  password: z.string().min(12).optional(),
+  resetCredentials: z.boolean().optional(),
 });
 
 export async function PATCH(request: Request) {
@@ -123,7 +124,11 @@ export async function PATCH(request: Request) {
     parsed.data.isActive === false ||
     (parsed.data.roleId !== undefined && parsed.data.roleId !== before.roleId);
 
+  const shouldResetCredentials = Boolean(parsed.data.password) || Boolean(parsed.data.resetCredentials);
   const updated = await prisma.$transaction(async (tx) => {
+    if (shouldResetCredentials) {
+      await tx.webAuthnCredential.deleteMany({ where: { userId: parsed.data.id } });
+    }
     const u = await tx.user.update({
       where: { id: parsed.data.id },
       data: {
@@ -131,6 +136,7 @@ export async function PATCH(request: Request) {
         isActive: parsed.data.isActive ?? before.isActive,
         businessUnitId: parsed.data.businessUnitId !== undefined ? parsed.data.businessUnitId : before.businessUnitId,
         ...(parsed.data.password ? { passwordHash: hashPassword(parsed.data.password) } : {}),
+        ...(shouldResetCredentials ? { mfaEnabled: false, mfaSecret: null, lastTotpStep: null } : {}),
         ...(shouldRevokeSessions ? { sessionVersion: { increment: 1 } } : {}),
       },
       select: {

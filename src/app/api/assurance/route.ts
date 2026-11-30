@@ -11,7 +11,7 @@ import {
 } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/rbac";
+import { canAccessAssetForWrite, hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 import { convertCurrency } from "@/lib/governance/budget-and-gate";
 
@@ -197,7 +197,24 @@ export async function POST(request: Request) {
 
   const data = parsed.data;
 
+  async function requireAssetAccess(assetId: string): Promise<NextResponse | null> {
+    const asset = await prisma.aIAsset.findUnique({
+      where: { id: assetId },
+      select: { id: true, ownerId: true, overseerId: true, businessUnitId: true },
+    });
+    if (!asset) return NextResponse.json({ error: "AI asset not found." }, { status: 404 });
+    if (!canAccessAssetForWrite(session!, asset)) {
+      return NextResponse.json(
+        { error: "You do not have permission to modify assurance records outside your ownership or business unit." },
+        { status: 403 },
+      );
+    }
+    return null;
+  }
+
   if (data.action === "ADD_BOM_COMPONENT") {
+    const denied = await requireAssetAccess(data.assetId);
+    if (denied) return denied;
     const created = await prisma.aiBomComponent.create({
       data: {
         assetId: data.assetId,
@@ -221,6 +238,8 @@ export async function POST(request: Request) {
   }
 
   if (data.action === "ADD_DATA_SOURCE") {
+    const denied = await requireAssetAccess(data.assetId);
+    if (denied) return denied;
     const created = await prisma.dataSourceLink.create({
       data: {
         assetId: data.assetId,
@@ -243,6 +262,12 @@ export async function POST(request: Request) {
   }
 
   if (data.action === "ADD_EVAL_SCORECARD") {
+    if (!hasPermission(session.role, "aaef:appraise") && !hasPermission(session.role, "controls:test")) {
+      return NextResponse.json(
+        { error: "Assessor, Governance Office, or Administrator access required to record evaluation scorecards." },
+        { status: 403 },
+      );
+    }
     const passed = data.passRate >= data.threshold;
     const created = await prisma.evalScorecard.create({
       data: {
@@ -299,8 +324,8 @@ export async function POST(request: Request) {
         policyName: data.policyName,
         policyVersion: data.policyVersion,
         businessUnit: data.businessUnit,
-        attestedByName: data.attestedByName,
-        attestedByEmail: data.attestedByEmail,
+        attestedByName: session.name,
+        attestedByEmail: session.email,
         trainingCompleted: data.trainingCompleted,
       },
     });
@@ -316,6 +341,8 @@ export async function POST(request: Request) {
   }
 
   if (data.action === "SET_BUDGET_CAP") {
+    const denied = await requireAssetAccess(data.assetId);
+    if (denied) return denied;
     const updated = await prisma.aIAsset.update({
       where: { id: data.assetId },
       data: {
@@ -339,6 +366,20 @@ export async function POST(request: Request) {
   }
 
   if (data.action === "ADD_MCP_POLICY") {
+    const denied = await requireAssetAccess(data.assetId);
+    if (denied) return denied;
+    const existingPolicy = await prisma.mcpServerPolicy.findUnique({
+      where: { assetId_serverName: { assetId: data.assetId, serverName: data.serverName } },
+    });
+    const policyChanged =
+      !existingPolicy ||
+      existingPolicy.endpointUrl !== (data.endpointUrl || null) ||
+      existingPolicy.transport !== data.transport ||
+      existingPolicy.authMode !== data.authMode ||
+      existingPolicy.riskTier !== data.riskTier ||
+      existingPolicy.requiresHitl !== data.requiresHitl ||
+      JSON.stringify(existingPolicy.allowedTools) !== JSON.stringify(data.allowedTools);
+
     const created = await prisma.mcpServerPolicy.upsert({
       where: { assetId_serverName: { assetId: data.assetId, serverName: data.serverName } },
       update: {
@@ -348,7 +389,7 @@ export async function POST(request: Request) {
         allowedTools: data.allowedTools,
         riskTier: data.riskTier,
         requiresHitl: data.requiresHitl,
-        isApproved: false,
+        ...(policyChanged ? { isApproved: false } : {}),
       },
       create: {
         assetId: data.assetId,
@@ -374,6 +415,8 @@ export async function POST(request: Request) {
   }
 
   if (data.action === "ADD_A2A_LINK") {
+    const denied = await requireAssetAccess(data.sourceAssetId);
+    if (denied) return denied;
     const created = await prisma.a2aPeerLink.create({
       data: {
         sourceAssetId: data.sourceAssetId,
@@ -399,6 +442,12 @@ export async function POST(request: Request) {
   }
 
   // SET_INCIDENT_TIMER
+  if (!hasPermission(session.role, "aaef:signoff") && !hasPermission(session.role, "admin:config")) {
+    return NextResponse.json(
+      { error: "Governance Office or Administrator access required to set regulatory incident timers." },
+      { status: 403 },
+    );
+  }
   const dueAt = new Date(Date.now() + data.hoursUntilDue * 3600 * 1000);
   const updatedIncident = await prisma.incident.update({
     where: { id: data.incidentId },

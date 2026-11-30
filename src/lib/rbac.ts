@@ -65,3 +65,17 @@ export function canAccessAssetForWrite(
   }
   return false;
 }
+
+export function canAccessAssetForRead(
+  user: { id: string; role: RoleCode; businessUnitId: string | null },
+  asset: { ownerId: string | null; overseerId?: string | null; businessUnitId: string },
+): boolean {
+  if (user.role !== "ASSET_OWNER") {
+    return true;
+  }
+  return (
+    asset.ownerId === user.id ||
+    asset.overseerId === user.id ||
+    (user.businessUnitId !== null && asset.businessUnitId === user.businessUnitId)
+  );
+}

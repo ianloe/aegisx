@@ -738,6 +738,29 @@ async function main() {
   } else {
     console.log("[seed] SEED_DEMO_DATA is not true; skipping demo dataset.");
   }
+
+  // Synchronise monotonic code sequences after any seed inserts
+  await prisma.$executeRaw`
+    SELECT setval(
+      'asset_code_seq',
+      GREATEST(1, COALESCE((SELECT MAX(NULLIF(regexp_replace("assetCode", '\D', '', 'g'), '')::int) FROM "AIAsset" WHERE "assetCode" ~ '^AI-\d+$'), 0)),
+      COALESCE((SELECT COUNT(*) FROM "AIAsset" WHERE "assetCode" ~ '^AI-\d+$'), 0) > 0
+    )
+  `;
+  await prisma.$executeRaw`
+    SELECT setval(
+      'risk_code_seq',
+      GREATEST(1, COALESCE((SELECT MAX(NULLIF(regexp_replace("riskCode", '\D', '', 'g'), '')::int) FROM "Risk" WHERE "riskCode" ~ '^RSK-\d+$'), 0)),
+      COALESCE((SELECT COUNT(*) FROM "Risk" WHERE "riskCode" ~ '^RSK-\d+$'), 0) > 0
+    )
+  `;
+  await prisma.$executeRaw`
+    SELECT setval(
+      'incident_code_seq',
+      GREATEST(1, COALESCE((SELECT MAX(NULLIF(regexp_replace("incidentCode", '\D', '', 'g'), '')::int) FROM "Incident" WHERE "incidentCode" ~ '^INC-\d+$'), 0)),
+      COALESCE((SELECT COUNT(*) FROM "Incident" WHERE "incidentCode" ~ '^INC-\d+$'), 0) > 0
+    )
+  `;
 }
 
 main()

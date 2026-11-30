@@ -103,6 +103,19 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       { status: 400 },
     );
   }
+  if (
+    auth.session.role === "ASSET_OWNER" &&
+    ((data.isAgent !== undefined && data.isAgent !== before.isAgent) ||
+      (data.dataSensitivity !== undefined && data.dataSensitivity !== before.dataSensitivity) ||
+      (data.businessUnitId !== undefined && data.businessUnitId !== before.businessUnitId) ||
+      (data.ownerId !== undefined && data.ownerId !== before.ownerId) ||
+      (data.overseerId !== undefined && data.overseerId !== before.overseerId))
+  ) {
+    return NextResponse.json(
+      { error: "Governance Office or Administrator approval is required to change isAgent, dataSensitivity, businessUnit, owner, or overseer." },
+      { status: 403 },
+    );
+  }
   const updated = await prisma.$transaction(async (tx) => {
     const asset = await tx.aIAsset.update({
       where: { id },

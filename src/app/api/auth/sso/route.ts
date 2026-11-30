@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { getSsoConfig } from "@/lib/auth/sso";
 import { getRpInfo } from "@/lib/auth/passkey";
@@ -17,6 +18,10 @@ export async function GET(request: Request) {
       );
     }
     const state = crypto.randomBytes(24).toString("hex");
+    const nonce = crypto.randomBytes(24).toString("hex");
+    const codeVerifier = crypto.randomBytes(32).toString("base64url");
+    const codeChallenge = crypto.createHash("sha256").update(codeVerifier).digest("base64url");
+
     await prisma.authChallenge.create({
       data: {
         challenge: state,
@@ -24,6 +29,19 @@ export async function GET(request: Request) {
         expiresAt: new Date(Date.now() + 5 * 60 * 1000),
       },
     });
+
+    const cookieStore = await cookies();
+    cookieStore.set(
+      "aegisx_sso_tx",
+      JSON.stringify({ state, nonce, codeVerifier }),
+      {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production" && process.env.ALLOW_INSECURE_HTTP !== "true",
+        path: "/api/auth/sso",
+        maxAge: 300,
+      },
+    );
 
     const issuerBase = sso.issuerUrl.replace(/\/+$/, "");
     let authorizeEndpoint = `${issuerBase}/authorize`;
@@ -48,6 +66,9 @@ export async function GET(request: Request) {
     authorizeUrl.searchParams.set("scope", "openid email profile");
     authorizeUrl.searchParams.set("redirect_uri", `${origin}/api/auth/sso/callback`);
     authorizeUrl.searchParams.set("state", state);
+    authorizeUrl.searchParams.set("nonce", nonce);
+    authorizeUrl.searchParams.set("code_challenge", codeChallenge);
+    authorizeUrl.searchParams.set("code_challenge_method", "S256");
     return NextResponse.redirect(authorizeUrl.toString());
   }
 

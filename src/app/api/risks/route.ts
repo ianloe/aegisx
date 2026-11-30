@@ -3,6 +3,7 @@ import { z } from "zod";
 import { FrameDimension, RiskCategory, RiskStatus, RiskTreatment } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { canAccessAssetForWrite, hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 
 export async function GET(request: Request) {
@@ -64,6 +65,13 @@ export async function POST(request: Request) {
   }
 
   const data = parsed.data;
+  const targetAsset = await prisma.aIAsset.findUnique({ where: { id: data.assetId } });
+  if (!targetAsset) {
+    return NextResponse.json({ error: "AI asset not found." }, { status: 404 });
+  }
+  if (!canAccessAssetForWrite(auth.session, targetAsset)) {
+    return NextResponse.json({ error: "You do not have permission to create risks for assets outside your ownership or business unit." }, { status: 403 });
+  }
   let riskCode = data.riskCode?.trim();
   if (!riskCode) {
     const seqRows = await prisma.$queryRaw<Array<{ n: number }>>`SELECT nextval('risk_code_seq')::int AS n`;
@@ -135,9 +143,25 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Invalid risk update." }, { status: 400 });
   }
 
-  const before = await prisma.risk.findUnique({ where: { id: parsed.data.id } });
+  const before = await prisma.risk.findUnique({
+    where: { id: parsed.data.id },
+    include: { asset: true },
+  });
   if (!before) {
     return NextResponse.json({ error: "Risk not found." }, { status: 404 });
+  }
+  if (!canAccessAssetForWrite(auth.session, before.asset)) {
+    return NextResponse.json({ error: "You do not have permission to modify risks outside your ownership or business unit." }, { status: 403 });
+  }
+  const isClosingOrReducing =
+    (parsed.data.status === "CLOSED" && before.status !== "CLOSED") ||
+    (parsed.data.residualLikelihood !== undefined && parsed.data.residualLikelihood < before.residualLikelihood) ||
+    (parsed.data.residualImpact !== undefined && parsed.data.residualImpact < before.residualImpact);
+  if (isClosingOrReducing && !hasPermission(auth.session.role, "aaef:signoff")) {
+    return NextResponse.json(
+      { error: "Governance Office or Administrator approval is required to close a risk or reduce residual risk scores." },
+      { status: 403 },
+    );
   }
 
   const updated = await prisma.$transaction(async (tx) => {

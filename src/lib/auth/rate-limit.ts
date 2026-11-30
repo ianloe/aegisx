@@ -45,15 +45,16 @@ export function checkRateLimit(
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
-export function getClientIp(request: Request): string {
+export function getClientIp(request: Request): string | null {
   if (process.env.TRUST_PROXY === "true") {
-    const xff = request.headers.get("x-forwarded-for");
-    if (xff) {
-      const first = xff.split(",")[0]?.trim();
-      if (first) return first;
-    }
     const xRealIp = request.headers.get("x-real-ip")?.trim();
     if (xRealIp) return xRealIp;
+    const xff = request.headers.get("x-forwarded-for");
+    if (xff) {
+      const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
+      const lastHop = parts[parts.length - 1];
+      if (lastHop) return lastHop;
+    }
   }
-  return "direct";
+  return null;
 }

@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { canAccessAssetForRead } from "@/lib/rbac";
 import { toCsv } from "@/lib/csv";
 
 export async function GET() {
   const auth = await requireApiSession("assets:read");
   if (auth.error) return auth.error;
 
-  const assets = await prisma.aIAsset.findMany({
+  const allAssets = await prisma.aIAsset.findMany({
     include: {
       businessUnit: true,
       owner: true,
@@ -15,6 +16,7 @@ export async function GET() {
     },
     orderBy: { assetCode: "asc" },
   });
+  const assets = allAssets.filter((a) => canAccessAssetForRead(auth.session, a));
 
   const headers = [
     "assetCode",

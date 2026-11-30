@@ -196,22 +196,90 @@ export async function PATCH(request: Request) {
       { status: 403 },
     );
   }
-  if (parsed.data.decision === "APPROVED" && !existing.readinessPassed && !parsed.data.overrideReason) {
-    return NextResponse.json(
-      { error: "Readiness checks failed: an explicit overrideReason (min 10 characters) is required to approve." },
-      { status: 400 },
+
+  const result = await prisma.$transaction(async (tx) => {
+    const [liveAsset, riskAppetiteCfg, cadenceCfg] = await Promise.all([
+      tx.aIAsset.findUniqueOrThrow({
+        where: { id: existing.assetId },
+        include: {
+          authorityRules: true,
+          frameAssessments: {
+            include: { scores: { include: { criterion: true } } },
+            orderBy: { assessedAt: "desc" },
+            take: 1,
+          },
+          risks: { where: { status: { not: "CLOSED" } } },
+          aaefAppraisals: {
+            where: { status: "COMPLETED" },
+            include: { assignedProfile: true, overrideProfile: true },
+            orderBy: { completedAt: "desc" },
+            take: 1,
+          },
+          boundaryBreaches: { where: { status: { not: "CLOSED" } } },
+        },
+      }),
+      tx.governanceConfig.findUnique({ where: { key: "RISK_APPETITE" } }),
+      tx.governanceConfig.findUnique({ where: { key: "GOVERNANCE_CADENCE" } }),
+    ]);
+
+    const maxAcceptable = Number(
+      (riskAppetiteCfg?.valueJson as Record<string, unknown> | undefined)?.maxAcceptableResidualScore ?? 12,
     );
-  }
+    const maxAgeDays = Number(
+      (cadenceCfg?.valueJson as Record<string, unknown> | undefined)?.roleReviewMaxAgeDays ?? 180,
+    );
+    const rolesLapsed =
+      !liveAsset.rolesLastReviewedAt ||
+      (Date.now() - liveAsset.rolesLastReviewedAt.getTime()) / (1000 * 60 * 60 * 24) > maxAgeDays;
 
-  const combinedNotes = parsed.data.overrideReason
-    ? `${parsed.data.decisionNotes} [Override Reason: ${parsed.data.overrideReason}]`
-    : parsed.data.decisionNotes;
+    const latestFrame = liveAsset.frameAssessments[0];
+    const latestFrameAvg =
+      latestFrame && latestFrame.scores.length > 0
+        ? Number(
+            (latestFrame.scores.reduce((acc, s) => acc + s.score, 0) / latestFrame.scores.length).toFixed(2),
+          )
+        : null;
 
-  const updated = await prisma.$transaction(async (tx) => {
+    const liveReadiness = evaluateStageGateReadiness({
+      targetLifecycleStage: existing.targetLifecycleStage,
+      targetAutonomyLevel: existing.targetAutonomyLevel,
+      isAgent: liveAsset.isAgent,
+      hasOwner: Boolean(liveAsset.ownerId),
+      hasOverseer: Boolean(liveAsset.overseerId),
+      rolesLapsed,
+      authorityRuleCount: liveAsset.authorityRules.length,
+      latestFrameAvg,
+      highRiskBreachCount: liveAsset.risks.filter(
+        (r) => r.residualLikelihood * r.residualImpact > maxAcceptable,
+      ).length,
+      latestAaefProfileCode:
+        (liveAsset.aaefAppraisals[0]?.overrideProfile ?? liveAsset.aaefAppraisals[0]?.assignedProfile)?.code ?? null,
+      openBreachCount: liveAsset.boundaryBreaches.length,
+    });
+
+    if (parsed.data.decision === "APPROVED" && !liveReadiness.passed && !parsed.data.overrideReason) {
+      return {
+        errorResponse: NextResponse.json(
+          {
+            error:
+              "Live readiness checks failed (request may be stale or breached): an explicit overrideReason (min 10 characters) is required to approve.",
+            readiness: liveReadiness,
+          },
+          { status: 400 },
+        ),
+      };
+    }
+
+    const combinedNotes = parsed.data.overrideReason
+      ? `${parsed.data.decisionNotes} [Override Reason: ${parsed.data.overrideReason}]`
+      : parsed.data.decisionNotes;
+
     const req = await tx.stageGateRequest.update({
       where: { id: existing.id },
       data: {
         status: parsed.data.decision,
+        readinessPassed: liveReadiness.passed,
+        readinessSnapshotJson: { checks: liveReadiness.checks } as unknown as Prisma.InputJsonValue,
         decisionNotes: combinedNotes,
         reviewedById: auth.session.id,
         reviewedAt: new Date(),
@@ -252,8 +320,11 @@ export async function PATCH(request: Request) {
       },
     });
 
-    return req;
+    return { req };
   });
 
-  return NextResponse.json({ request: updated });
+  if ("errorResponse" in result && result.errorResponse) {
+    return result.errorResponse;
+  }
+  return NextResponse.json({ request: result.req });
 }

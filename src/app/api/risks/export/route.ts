@@ -1,16 +1,18 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { canAccessAssetForRead } from "@/lib/rbac";
 import { toCsv } from "@/lib/csv";
 
 export async function GET() {
   const auth = await requireApiSession("assets:read");
   if (auth.error) return auth.error;
 
-  const risks = await prisma.risk.findMany({
+  const allRisks = await prisma.risk.findMany({
     include: { asset: true, owner: true },
     orderBy: { riskCode: "asc" },
   });
+  const risks = allRisks.filter((r) => canAccessAssetForRead(auth.session, r.asset));
 
   const headers = [
     "riskCode",

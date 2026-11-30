@@ -1,52 +1,12 @@
-import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { ProtocolType, Severity } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/rbac";
+import { authenticateTelemetryOrSession, isAssetAllowedForKey } from "@/lib/auth/telemetry-key";
 import { writeAuditLog } from "@/lib/audit";
 import { dispatchAlert, DispatchAlertInput } from "@/lib/governance/alerts";
 import { evaluateA2aCall, evaluateMcpCall } from "@/lib/governance/mcp-a2a";
 import { recordBoundaryBreach } from "@/lib/governance/breach-service";
-
-function hashToken(raw: string): string {
-  return crypto.createHash("sha256").update(raw).digest("hex");
-}
-
-async function authenticateRequest(request: Request): Promise<{
-  actorId: string;
-  actorEmail: string;
-  keyId: string | null;
-  allowedAssetCodes: string[];
-} | null> {
-  const authHeader = request.headers.get("authorization") || "";
-  if (authHeader.startsWith("Bearer ")) {
-    const rawToken = authHeader.slice(7).trim();
-    const keyHash = hashToken(rawToken);
-    const keyRecord = await prisma.telemetryApiKey.findUnique({
-      where: { keyHash },
-      include: { createdBy: { select: { id: true, email: true } } },
-    });
-    if (
-      !keyRecord ||
-      !keyRecord.isActive ||
-      (keyRecord.expiresAt && keyRecord.expiresAt.getTime() < Date.now())
-    ) {
-      return null;
-    }
-    return {
-      actorId: keyRecord.createdBy.id,
-      actorEmail: `telemetry:${keyRecord.keyPrefix}`,
-      keyId: keyRecord.id,
-      allowedAssetCodes: keyRecord.allowedAssetCodes,
-    };
-  }
-
-  const session = await getSession();
-  if (!session || !hasPermission(session.role, "admin:config")) return null;
-  return { actorId: session.id, actorEmail: session.email, keyId: null, allowedAssetCodes: [] };
-}
 
 const singleEventSchema = z.object({
   protocol: z.nativeEnum(ProtocolType),
@@ -62,17 +22,13 @@ const singleEventSchema = z.object({
 
 const payloadSchema = z.union([
   singleEventSchema,
-  z.object({ events: z.array(singleEventSchema).min(1) }),
+  z.object({ events: z.array(singleEventSchema).min(1).max(100) }),
 ]);
 
 export async function POST(request: Request) {
-  const auth = await authenticateRequest(request);
-  if (!auth) {
-    return NextResponse.json(
-      { error: "Valid Bearer telemetry API key or Administrator session required." },
-      { status: 401 },
-    );
-  }
+  const authRes = await authenticateTelemetryOrSession(request, { sessionPermission: "admin:config" });
+  if (authRes.error) return authRes.error;
+  const auth = authRes.auth;
 
   let body: unknown;
   try {
@@ -88,8 +44,8 @@ export async function POST(request: Request) {
 
   const events = "events" in parsed.data ? parsed.data.events : [parsed.data];
 
-  if (auth.allowedAssetCodes.length > 0) {
-    const disallowed = events.find((e) => !auth.allowedAssetCodes.includes(e.assetCode));
+  if (auth.keyId) {
+    const disallowed = events.find((e) => !isAssetAllowedForKey(auth.allowedAssetCodes, e.assetCode));
     if (disallowed) {
       return NextResponse.json(
         { error: `Telemetry API key is not scoped for asset "${disallowed.assetCode}".` },

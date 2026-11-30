@@ -4,6 +4,7 @@ import fs from "fs/promises";
 import path from "path";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { canAccessAssetForWrite } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 import { validateSafeHttpUrl } from "@/lib/security/url-guard";
 
@@ -38,6 +39,10 @@ export async function POST(request: Request) {
   if (auth.error) return auth.error;
 
   const contentType = request.headers.get("content-type") || "";
+  const contentLength = Number(request.headers.get("content-length") || "0");
+  if (Number.isFinite(contentLength) && contentLength > MAX_FILE_BYTES + 1024 * 1024) {
+    return NextResponse.json({ error: "Request body exceeds maximum upload size of 15 MB." }, { status: 413 });
+  }
 
   if (contentType.includes("multipart/form-data")) {
     const formData = await request.formData();
@@ -51,6 +56,12 @@ export async function POST(request: Request) {
     }
     if (file.size > MAX_FILE_BYTES) {
       return NextResponse.json({ error: "File exceeds maximum size of 15 MB." }, { status: 400 });
+    }
+    if (entityType === "ASSET" && auth.session.role === "ASSET_OWNER") {
+      const asset = await prisma.aIAsset.findUnique({ where: { id: entityId } });
+      if (!asset || !canAccessAssetForWrite(auth.session, asset)) {
+        return NextResponse.json({ error: "Forbidden: cannot upload evidence for another owner's or unit's asset." }, { status: 403 });
+      }
     }
 
     await fs.mkdir(UPLOAD_DIR, { recursive: true });
@@ -100,6 +111,12 @@ export async function POST(request: Request) {
   const urlCheck = validateSafeHttpUrl(url, { allowPrivateNetwork: true });
   if (!urlCheck.valid) {
     return NextResponse.json({ error: urlCheck.error || "Only http:// and https:// URLs are allowed." }, { status: 400 });
+  }
+  if (entityType === "ASSET" && auth.session.role === "ASSET_OWNER") {
+    const asset = await prisma.aIAsset.findUnique({ where: { id: entityId } });
+    if (!asset || !canAccessAssetForWrite(auth.session, asset)) {
+      return NextResponse.json({ error: "Forbidden: cannot attach evidence for another owner's or unit's asset." }, { status: 403 });
+    }
   }
 
   const created = await prisma.$transaction(async (tx) => {

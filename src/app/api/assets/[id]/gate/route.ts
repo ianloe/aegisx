@@ -1,50 +1,25 @@
-import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { RuntimeGateStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth/session";
+import { authenticateTelemetryOrSession, isAssetAllowedForKey } from "@/lib/auth/telemetry-key";
 import { hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 import { dispatchAlert } from "@/lib/governance/alerts";
 import { convertCurrency } from "@/lib/governance/budget-and-gate";
-
-function hashToken(raw: string): string {
-  return crypto.createHash("sha256").update(raw).digest("hex");
-}
 
 function getCurrentQuarter(date = new Date()): string {
   const q = Math.floor(date.getUTCMonth() / 3) + 1;
   return `${date.getUTCFullYear()}-Q${q}`;
 }
 
-async function isAuthorizedGet(request: Request): Promise<boolean> {
-  const authHeader = request.headers.get("authorization") || "";
-  if (authHeader.startsWith("Bearer ")) {
-    const rawToken = authHeader.slice(7).trim();
-    const keyHash = hashToken(rawToken);
-    const keyRecord = await prisma.telemetryApiKey.findUnique({ where: { keyHash } });
-    if (keyRecord && keyRecord.isActive) {
-      await prisma.telemetryApiKey.update({
-        where: { id: keyRecord.id },
-        data: { lastUsedAt: new Date() },
-      });
-      return true;
-    }
-    return false;
-  }
-
-  const session = await getSession();
-  return Boolean(session && hasPermission(session.role, "assets:read"));
-}
-
 export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  if (!(await isAuthorizedGet(request))) {
-    return NextResponse.json({ error: "Valid Bearer token or session required." }, { status: 401 });
-  }
+  const authRes = await authenticateTelemetryOrSession(request, { sessionPermission: "assets:read" });
+  if (authRes.error) return authRes.error;
 
   const { id: code } = await context.params;
   const asset = await prisma.aIAsset.findFirst({
@@ -64,6 +39,18 @@ export async function GET(
 
   if (!asset) {
     return NextResponse.json({ error: `Asset "${code}" not found.` }, { status: 404 });
+  }
+  if (authRes.auth.keyId && !isAssetAllowedForKey(authRes.auth.allowedAssetCodes, asset.assetCode)) {
+    return NextResponse.json(
+      { error: `Telemetry API key is not scoped for asset "${asset.assetCode}".` },
+      { status: 403 },
+    );
+  }
+  if (authRes.auth.keyId) {
+    await prisma.telemetryApiKey.update({
+      where: { id: authRes.auth.keyId },
+      data: { lastUsedAt: new Date() },
+    });
   }
 
   const quarter = getCurrentQuarter();

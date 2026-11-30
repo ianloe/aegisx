@@ -11,7 +11,7 @@ function getKey(): Buffer {
           throw new Error("ENCRYPTION_KEY or SESSION_SECRET must be set in production.");
         })()
       : "dev-only-insecure-session-secret-do-not-use-in-prod");
-  return crypto.createHash("sha256").update(raw).digest();
+  return crypto.createHash("sha256").update(`aegis-secret-encryption-v1:${raw}`).digest();
 }
 
 export function encryptSecret(plaintext: string): string {

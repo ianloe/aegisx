@@ -1,10 +1,8 @@
-import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { BenefitCategory, CostCategory, Currency, Severity } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/rbac";
+import { authenticateTelemetryOrSession, isAssetAllowedForKey } from "@/lib/auth/telemetry-key";
 import { writeAuditLog } from "@/lib/audit";
 import { dispatchAlert, DispatchAlertInput } from "@/lib/governance/alerts";
 import { checkQuarterlyBudgetAndAlert } from "@/lib/governance/budget-and-gate";
@@ -12,10 +10,6 @@ import { recordBoundaryBreach } from "@/lib/governance/breach-service";
 import { isHighSeverityBreach } from "@/lib/governance/aaef-engine";
 
 const DEFAULT_MAX_BENEFIT_AMOUNT = 10_000_000;
-
-function hashToken(raw: string): string {
-  return crypto.createHash("sha256").update(raw).digest("hex");
-}
 
 const ingestSchema = z.discriminatedUnion("eventType", [
   z.object({
@@ -48,40 +42,10 @@ const ingestSchema = z.discriminatedUnion("eventType", [
 ]);
 
 export async function POST(request: Request) {
-  let actorId: string | null = null;
-  let actorEmail = "telemetry@aegis";
-  let keyId: string | null = null;
-  let allowedAssetCodes: string[] = [];
-  let maxBenefitAmount: number | null = null;
+  const authRes = await authenticateTelemetryOrSession(request, { sessionPermission: "admin:config" });
+  if (authRes.error) return authRes.error;
 
-  const authHeader = request.headers.get("authorization") || "";
-  if (authHeader.startsWith("Bearer ")) {
-    const rawToken = authHeader.slice(7).trim();
-    const keyHash = hashToken(rawToken);
-    const keyRecord = await prisma.telemetryApiKey.findUnique({
-      where: { keyHash },
-      include: { createdBy: { select: { id: true, email: true } } },
-    });
-    if (
-      !keyRecord ||
-      !keyRecord.isActive ||
-      (keyRecord.expiresAt && keyRecord.expiresAt.getTime() < Date.now())
-    ) {
-      return NextResponse.json({ error: "Invalid, expired, or revoked telemetry API key." }, { status: 401 });
-    }
-    keyId = keyRecord.id;
-    actorId = keyRecord.createdBy.id;
-    actorEmail = `telemetry:${keyRecord.keyPrefix}`;
-    allowedAssetCodes = keyRecord.allowedAssetCodes;
-    maxBenefitAmount = keyRecord.maxBenefitAmount;
-  } else {
-    const session = await getSession();
-    if (!session || !hasPermission(session.role, "admin:config")) {
-      return NextResponse.json({ error: "Bearer token or Administrator session required." }, { status: 401 });
-    }
-    actorId = session.id;
-    actorEmail = session.email;
-  }
+  const { actorId, actorEmail, keyId, allowedAssetCodes, maxBenefitAmount } = authRes.auth;
 
   let body: unknown;
   try {
@@ -95,10 +59,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid telemetry payload.", details: parsed.error.flatten() }, { status: 400 });
   }
 
-  if (
-    allowedAssetCodes.length > 0 &&
-    !allowedAssetCodes.includes(parsed.data.assetCode)
-  ) {
+  if (keyId && !isAssetAllowedForKey(allowedAssetCodes, parsed.data.assetCode)) {
     return NextResponse.json(
       { error: `Telemetry API key is not scoped for asset "${parsed.data.assetCode}".` },
       { status: 403 },

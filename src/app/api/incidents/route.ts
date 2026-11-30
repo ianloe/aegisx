@@ -3,6 +3,7 @@ import { z } from "zod";
 import { IncidentStatus, Severity } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { canAccessAssetForRead, canAccessAssetForWrite } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 
 export async function GET(request: Request) {
@@ -15,14 +16,16 @@ export async function GET(request: Request) {
   const incidents = await prisma.incident.findMany({
     where: assetId ? { assetId } : undefined,
     include: {
-      asset: { select: { id: true, assetCode: true, name: true } },
+      asset: { select: { id: true, assetCode: true, name: true, ownerId: true, overseerId: true, businessUnitId: true } },
       risk: { select: { id: true, riskCode: true, title: true } },
       reportedBy: { select: { id: true, name: true } },
     },
     orderBy: { occurredAt: "desc" },
   });
 
-  return NextResponse.json({ incidents });
+  return NextResponse.json({
+    incidents: incidents.filter((inc) => canAccessAssetForRead(auth.session, inc.asset)),
+  });
 }
 
 const createIncidentSchema = z.object({
@@ -47,6 +50,13 @@ export async function POST(request: Request) {
   }
 
   const data = parsed.data;
+  const asset = await prisma.aIAsset.findUnique({ where: { id: data.assetId } });
+  if (!asset) {
+    return NextResponse.json({ error: "AI asset not found." }, { status: 404 });
+  }
+  if (auth.session.role === "ASSET_OWNER" && !canAccessAssetForWrite(auth.session, asset)) {
+    return NextResponse.json({ error: "You do not have permission to log incidents for assets outside your ownership or business unit." }, { status: 403 });
+  }
   const seqRows = await prisma.$queryRaw<Array<{ n: number }>>`SELECT nextval('incident_code_seq')::int AS n`;
   const nextNum = seqRows[0]?.n ?? 1;
   const incidentCode = `INC-${String(nextNum).padStart(3, "0")}`;
@@ -105,9 +115,15 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Invalid incident update." }, { status: 400 });
   }
 
-  const before = await prisma.incident.findUnique({ where: { id: parsed.data.id } });
+  const before = await prisma.incident.findUnique({
+    where: { id: parsed.data.id },
+    include: { asset: true },
+  });
   if (!before) {
     return NextResponse.json({ error: "Incident not found." }, { status: 404 });
+  }
+  if (auth.session.role === "ASSET_OWNER" && !canAccessAssetForWrite(auth.session, before.asset)) {
+    return NextResponse.json({ error: "You do not have permission to update incidents outside your ownership or business unit." }, { status: 403 });
   }
 
   const updated = await prisma.$transaction(async (tx) => {

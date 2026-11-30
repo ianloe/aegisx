@@ -8,6 +8,7 @@ import { writeAuditLog } from "@/lib/audit";
 import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from "@/lib/auth/mfa";
 import { generateWebAuthnChallenge, getRpInfo } from "@/lib/auth/passkey";
 import { checkRateLimit } from "@/lib/auth/rate-limit";
+import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { decryptSecret, encryptSecret } from "@/lib/security/secret-crypto";
 
 export async function GET() {
@@ -37,9 +38,15 @@ const postSchema = z.discriminatedUnion("action", [
     action: z.literal("ENABLE_MFA"),
     secret: z.string().min(16),
     code: z.string().min(6),
+    currentPassword: z.string().min(1).optional(),
     currentMfaCode: z.string().min(6).optional(),
   }),
   z.object({ action: z.literal("DISABLE_MFA"), code: z.string().min(6) }),
+  z.object({
+    action: z.literal("CHANGE_PASSWORD"),
+    currentPassword: z.string().min(1),
+    newPassword: z.string().min(12),
+  }),
   z.object({ action: z.literal("PASSKEY_REGISTER_OPTIONS") }),
   z.object({
     action: z.literal("PASSKEY_REGISTER_VERIFY"),
@@ -48,6 +55,7 @@ const postSchema = z.discriminatedUnion("action", [
     publicKeySpki: z.string().min(16),
     algorithm: z.number().int().default(-7),
     deviceName: z.string().min(1).max(80).default("Passkey"),
+    currentPassword: z.string().min(1).optional(),
   }),
 ]);
 
@@ -80,7 +88,7 @@ export async function POST(request: Request) {
     }
     const existingUser = await prisma.user.findUnique({
       where: { id: session.id },
-      select: { mfaEnabled: true, mfaSecret: true },
+      select: { mfaEnabled: true, mfaSecret: true, passwordHash: true },
     });
     if (existingUser?.mfaEnabled && existingUser.mfaSecret) {
       if (!data.currentMfaCode || !verifyTotpCode(decryptSecret(existingUser.mfaSecret), data.currentMfaCode)) {
@@ -89,6 +97,11 @@ export async function POST(request: Request) {
           { status: 400 },
         );
       }
+    } else if (existingUser && (!data.currentPassword || !verifyPassword(data.currentPassword, existingUser.passwordHash))) {
+      return NextResponse.json(
+        { error: "Current password re-authentication is required to enable MFA." },
+        { status: 401 },
+      );
     }
     if (!verifyTotpCode(data.secret, data.code)) {
       return NextResponse.json({ error: "Invalid 6-digit authenticator code." }, { status: 400 });
@@ -136,6 +149,40 @@ export async function POST(request: Request) {
     return NextResponse.json({ mfaEnabled: false });
   }
 
+  if (data.action === "CHANGE_PASSWORD") {
+    const pwdRate = checkRateLimit(`pwd-change:${session.id}`, 5, 15 * 60 * 1000);
+    if (!pwdRate.allowed) {
+      return NextResponse.json(
+        { error: `Too many password change attempts. Try again in ${pwdRate.retryAfterSeconds}s.` },
+        { status: 429 },
+      );
+    }
+    const user = await prisma.user.findUnique({
+      where: { id: session.id },
+      select: { passwordHash: true },
+    });
+    if (!user || !verifyPassword(data.currentPassword, user.passwordHash)) {
+      return NextResponse.json({ error: "Current password is incorrect." }, { status: 401 });
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: session.id },
+        data: {
+          passwordHash: hashPassword(data.newPassword),
+          sessionVersion: { increment: 1 },
+        },
+      });
+      await writeAuditLog(tx, {
+        actorId: session.id,
+        actorEmail: session.email,
+        action: "USER_PASSWORD_CHANGED",
+        entityType: "USER",
+        entityId: session.id,
+      });
+    });
+    return NextResponse.json({ changed: true });
+  }
+
   if (data.action === "PASSKEY_REGISTER_OPTIONS") {
     const { rpId } = getRpInfo(request);
     const challenge = generateWebAuthnChallenge();
@@ -159,6 +206,16 @@ export async function POST(request: Request) {
   }
 
   // PASSKEY_REGISTER_VERIFY
+  const regUser = await prisma.user.findUnique({
+    where: { id: session.id },
+    select: { passwordHash: true },
+  });
+  if (!regUser || !data.currentPassword || !verifyPassword(data.currentPassword, regUser.passwordHash)) {
+    return NextResponse.json(
+      { error: "Current password re-authentication is required to register a passkey." },
+      { status: 401 },
+    );
+  }
   const ch = await prisma.authChallenge.findUnique({ where: { challenge: data.challenge } });
   if (!ch || ch.type !== "WEBAUTHN_REG" || ch.userId !== session.id || ch.expiresAt.getTime() < Date.now()) {
     return NextResponse.json({ error: "Passkey registration challenge expired." }, { status: 400 });

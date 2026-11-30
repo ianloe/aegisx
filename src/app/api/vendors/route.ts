@@ -3,6 +3,7 @@ import { z } from "zod";
 import { VendorReviewStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { canAccessAssetForWrite, hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 
 export async function GET() {
@@ -49,6 +50,19 @@ export async function POST(request: Request) {
   }
 
   const data = parsed.data;
+  const asset = await prisma.aIAsset.findUnique({ where: { id: data.assetId } });
+  if (!asset) {
+    return NextResponse.json({ error: "AI asset not found." }, { status: 404 });
+  }
+  if (!canAccessAssetForWrite(auth.session, asset)) {
+    return NextResponse.json({ error: "You do not have permission to review vendors for assets outside your ownership or business unit." }, { status: 403 });
+  }
+  if (data.status === VendorReviewStatus.APPROVED && !hasPermission(auth.session.role, "aaef:signoff")) {
+    return NextResponse.json(
+      { error: "Governance Office or Administrator approval is required to mark a vendor assessment as APPROVED." },
+      { status: 403 },
+    );
+  }
   const saved = await prisma.$transaction(async (tx) => {
     const before = await tx.vendorAssessment.findUnique({ where: { assetId: data.assetId } });
     const assessment = await tx.vendorAssessment.upsert({

@@ -109,6 +109,13 @@ export async function POST(request: Request) {
       errors.push({ row: rowNum, message: `Unknown businessUnitCode: ${r.businessUnitCode || "(empty)"}` });
       return;
     }
+    if (auth.session.role === "ASSET_OWNER" && (!auth.session.businessUnitId || bu.id !== auth.session.businessUnitId)) {
+      errors.push({
+        row: rowNum,
+        message: `Forbidden: Asset Owners can only import assets for their own business unit.`,
+      });
+      return;
+    }
 
     const rawLifecycle = r.lifecycleStage?.trim().toUpperCase();
     const rawAutonomy = r.autonomyLevel?.trim().toUpperCase();
@@ -137,11 +144,35 @@ export async function POST(request: Request) {
         });
         return;
       }
+      if (auth.session.role === "ASSET_OWNER") {
+        const csvSens = r.dataSensitivity?.trim().toUpperCase();
+        const csvAgent = r.isAgent?.trim().toLowerCase();
+        if (
+          (csvSens && csvSens !== existing.dataSensitivity) ||
+          (csvAgent && (csvAgent === "true") !== existing.isAgent) ||
+          r.ownerEmail?.trim() ||
+          r.overseerEmail?.trim()
+        ) {
+          errors.push({
+            row: rowNum,
+            message: `Forbidden: Asset Owners cannot change sensitivity, isAgent, owner, or overseer via CSV import.`,
+          });
+          return;
+        }
+      }
+    } else {
+      if ((rawLifecycle && rawLifecycle !== "IDEA") || (rawAutonomy && rawAutonomy !== "ASSISTIVE")) {
+        errors.push({
+          row: rowNum,
+          message: `New assets imported via CSV must start at IDEA and ASSISTIVE; use Stage-Gate for promotion.`,
+        });
+        return;
+      }
     }
 
     const assetType = (r.assetType?.trim().toUpperCase() || existing?.assetType || "COPILOT") as AssetType;
-    const lifecycleStage = (rawLifecycle || existing?.lifecycleStage || "IDEA") as LifecycleStage;
-    const autonomyLevel = (rawAutonomy || existing?.autonomyLevel || "ASSISTIVE") as AutonomyLevel;
+    const lifecycleStage = existing ? existing.lifecycleStage : LifecycleStage.IDEA;
+    const autonomyLevel = existing ? existing.autonomyLevel : AutonomyLevel.ASSISTIVE;
     const dataSensitivity = (r.dataSensitivity?.trim().toUpperCase() || existing?.dataSensitivity || "INTERNAL") as DataSensitivity;
     const sourcingType = (r.sourcingType?.trim().toUpperCase() || existing?.sourcingType || "IN_HOUSE") as SourcingType;
 

@@ -65,22 +65,37 @@ export function generateTotpCode(secret: string, timestampMs = Date.now(), stepS
   return String(codeInt % 1_000_000).padStart(6, "0");
 }
 
+export function verifyTotpCodeWithStep(
+  secret: string,
+  code: string,
+  window = 1,
+  timestampMs = Date.now(),
+  lastUsedStep?: number | null,
+): { valid: boolean; step: number | null } {
+  const normalized = code.replace(/\s+/g, "");
+  if (!/^\d{6}$/.test(normalized)) return { valid: false, step: null };
+  const inputBuf = Buffer.from(normalized, "utf8");
+  const baseStep = Math.floor(timestampMs / 1000 / 30);
+
+  for (let offset = -window; offset <= window; offset++) {
+    const step = baseStep + offset;
+    if (lastUsedStep !== null && lastUsedStep !== undefined && step <= lastUsedStep) {
+      continue;
+    }
+    const candidate = generateTotpCode(secret, step * 30_000);
+    const candBuf = Buffer.from(candidate, "utf8");
+    if (candBuf.length === inputBuf.length && crypto.timingSafeEqual(candBuf, inputBuf)) {
+      return { valid: true, step };
+    }
+  }
+  return { valid: false, step: null };
+}
+
 export function verifyTotpCode(
   secret: string,
   code: string,
   window = 1,
   timestampMs = Date.now(),
 ): boolean {
-  const normalized = code.replace(/\s+/g, "");
-  if (!/^\d{6}$/.test(normalized)) return false;
-  const inputBuf = Buffer.from(normalized, "utf8");
-
-  for (let offset = -window; offset <= window; offset++) {
-    const candidate = generateTotpCode(secret, timestampMs + offset * 30_000);
-    const candBuf = Buffer.from(candidate, "utf8");
-    if (candBuf.length === inputBuf.length && crypto.timingSafeEqual(candBuf, inputBuf)) {
-      return true;
-    }
-  }
-  return false;
+  return verifyTotpCodeWithStep(secret, code, window, timestampMs).valid;
 }

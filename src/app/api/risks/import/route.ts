@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { FrameDimension, RiskCategory, RiskStatus, RiskTreatment } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { canAccessAssetForWrite, hasPermission } from "@/lib/rbac";
 import { parseCsv } from "@/lib/csv";
 import { writeAuditLog } from "@/lib/audit";
 
@@ -26,12 +27,14 @@ export async function POST(request: Request) {
   if (rows.length > 5000) {
     return NextResponse.json({ error: "CSV import is limited to 5,000 rows per request." }, { status: 400 });
   }
-  const [assets, users] = await Promise.all([
-    prisma.aIAsset.findMany({ select: { id: true, assetCode: true } }),
+  const [assets, users, existingRisks] = await Promise.all([
+    prisma.aIAsset.findMany({ select: { id: true, assetCode: true, ownerId: true, overseerId: true, businessUnitId: true } }),
     prisma.user.findMany({ select: { id: true, email: true } }),
+    prisma.risk.findMany({ select: { riskCode: true, status: true, residualLikelihood: true, residualImpact: true } }),
   ]);
-  const assetByCode = new Map(assets.map((a) => [a.assetCode.toUpperCase(), a.id]));
+  const assetByCode = new Map(assets.map((a) => [a.assetCode.toUpperCase(), a]));
   const userByEmail = new Map(users.map((u) => [u.email.toLowerCase(), u.id]));
+  const existingRiskByCode = new Map(existingRisks.map((rk) => [rk.riskCode, rk]));
 
   const errors: Array<{ row: number; message: string }> = [];
   const validRows: Array<{
@@ -57,11 +60,16 @@ export async function POST(request: Request) {
   rows.forEach((r, idx) => {
     const rowNum = idx + 2;
     const riskCode = r.riskCode?.trim();
-    const assetId = assetByCode.get((r.assetCode || "").trim().toUpperCase());
-    if (!riskCode || !assetId || !r.title?.trim()) {
+    const asset = assetByCode.get((r.assetCode || "").trim().toUpperCase());
+    if (!riskCode || !asset || !r.title?.trim()) {
       errors.push({ row: rowNum, message: "riskCode, valid assetCode, and title are required." });
       return;
     }
+    if (!canAccessAssetForWrite(auth.session, asset)) {
+      errors.push({ row: rowNum, message: `Forbidden: you do not own or belong to the business unit for asset "${r.assetCode}".` });
+      return;
+    }
+    const assetId = asset.id;
 
     const category = (r.category?.trim().toUpperCase() || "OPERATIONAL") as RiskCategory;
     const treatment = (r.treatment?.trim().toUpperCase() || "MITIGATE") as RiskTreatment;
@@ -75,6 +83,20 @@ export async function POST(request: Request) {
     const inhI = Math.max(1, Math.min(5, Number(r.inherentImpact) || 3));
     const resL = Math.max(1, Math.min(5, Number(r.residualLikelihood) || 2));
     const resI = Math.max(1, Math.min(5, Number(r.residualImpact) || 2));
+    const existingRisk = existingRiskByCode.get(riskCode);
+    if (existingRisk && !hasPermission(auth.session.role, "aaef:signoff")) {
+      if (
+        (status === "CLOSED" && existingRisk.status !== "CLOSED") ||
+        resL < existingRisk.residualLikelihood ||
+        resI < existingRisk.residualImpact
+      ) {
+        errors.push({
+          row: rowNum,
+          message: `Forbidden: Governance Office or Admin approval is required to close or reduce existing risk "${riskCode}".`,
+        });
+        return;
+      }
+    }
 
     validRows.push({
       riskCode,

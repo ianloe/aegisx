@@ -9,6 +9,7 @@ import {
 } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { canAccessAssetForRead } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 
 export async function GET(request: Request) {
@@ -59,7 +60,9 @@ export async function GET(request: Request) {
     orderBy: { assetCode: "asc" },
   });
 
-  return NextResponse.json({ assets });
+  return NextResponse.json({
+    assets: assets.filter((a) => canAccessAssetForRead(auth.session, a)),
+  });
 }
 
 const createAssetSchema = z.object({
@@ -92,6 +95,22 @@ export async function POST(request: Request) {
   }
 
   const data = parsed.data;
+  if (auth.session.role === "ASSET_OWNER") {
+    if (!auth.session.businessUnitId || data.businessUnitId !== auth.session.businessUnitId) {
+      return NextResponse.json(
+        { error: "Asset Owners can only create assets within their assigned business unit." },
+        { status: 403 },
+      );
+    }
+  }
+  const effectiveOwnerId = auth.session.role === "ASSET_OWNER" ? auth.session.id : data.ownerId || null;
+  if (data.overseerId && effectiveOwnerId && data.overseerId === effectiveOwnerId) {
+    return NextResponse.json(
+      { error: "The Accountable Owner and Human Overseer must be distinct individuals." },
+      { status: 400 },
+    );
+  }
+
   let assetCode = data.assetCode?.trim();
   if (!assetCode) {
     const seqRows = await prisma.$queryRaw<Array<{ n: number }>>`SELECT nextval('asset_code_seq')::int AS n`;
@@ -113,12 +132,12 @@ export async function POST(request: Request) {
         assetType: data.assetType,
         businessUnitId: data.businessUnitId,
         country: data.country.trim(),
-        ownerId: data.ownerId || null,
+        ownerId: effectiveOwnerId,
         overseerId: data.overseerId || null,
         escalationPath: data.escalationPath || null,
-        rolesLastReviewedAt: data.ownerId ? new Date() : null,
-        lifecycleStage: data.lifecycleStage,
-        autonomyLevel: data.autonomyLevel,
+        rolesLastReviewedAt: effectiveOwnerId ? new Date() : null,
+        lifecycleStage: LifecycleStage.IDEA,
+        autonomyLevel: AutonomyLevel.ASSISTIVE,
         dataSensitivity: data.dataSensitivity,
         jurisdictions: data.jurisdictions,
         sourcingType: data.sourcingType,

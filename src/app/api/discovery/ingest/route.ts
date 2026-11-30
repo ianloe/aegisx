@@ -1,54 +1,14 @@
-import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/rbac";
+import { authenticateTelemetryOrSession } from "@/lib/auth/telemetry-key";
 import { writeAuditLog } from "@/lib/audit";
 import { dispatchAlert } from "@/lib/governance/alerts";
 import { normalizeDiscoveryPayload } from "@/lib/governance/shadow-ai";
 
-function hashToken(raw: string): string {
-  return crypto.createHash("sha256").update(raw).digest("hex");
-}
-
-async function authenticateDiscoveryRequest(request: Request): Promise<{
-  actorId: string;
-  actorEmail: string;
-  keyId: string | null;
-} | null> {
-  const authHeader = request.headers.get("authorization") || "";
-  if (authHeader.startsWith("Bearer ")) {
-    const rawToken = authHeader.slice(7).trim();
-    const keyHash = hashToken(rawToken);
-    const keyRecord = await prisma.telemetryApiKey.findUnique({
-      where: { keyHash },
-      include: { createdBy: { select: { id: true, email: true } } },
-    });
-    if (!keyRecord || !keyRecord.isActive) return null;
-    return {
-      actorId: keyRecord.createdBy.id,
-      actorEmail: `telemetry:${keyRecord.keyPrefix}`,
-      keyId: keyRecord.id,
-    };
-  }
-
-  const session = await getSession();
-  if (!session || !hasPermission(session.role, "admin:config")) return null;
-  return {
-    actorId: session.id,
-    actorEmail: session.email,
-    keyId: null,
-  };
-}
-
 export async function POST(request: Request) {
-  const auth = await authenticateDiscoveryRequest(request);
-  if (!auth) {
-    return NextResponse.json(
-      { error: "Valid Bearer telemetry API key or Administrator session required." },
-      { status: 401 },
-    );
-  }
+  const authRes = await authenticateTelemetryOrSession(request, { sessionPermission: "admin:config" });
+  if (authRes.error) return authRes.error;
+  const auth = authRes.auth;
 
   let body: unknown;
   try {
@@ -63,6 +23,9 @@ export async function POST(request: Request) {
       { error: "No valid discovery events found. Provide at least `domain` (or `events: [{ domain, ... }]`)." },
       { status: 400 },
     );
+  }
+  if (events.length > 100) {
+    return NextResponse.json({ error: "Discovery batch is limited to 100 events per request." }, { status: 400 });
   }
 
   if (auth.keyId) {

@@ -2,8 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockSession, mockPrisma } = vi.hoisted(() => {
   const txMock = {
+    $executeRaw: vi.fn(async () => 1),
+    governanceConfig: { findMany: vi.fn(), findUnique: vi.fn() },
     aIAsset: {
       findUnique: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
       update: vi.fn(),
       create: vi.fn(),
     },
@@ -31,6 +34,15 @@ const { mockSession, mockPrisma } = vi.hoisted(() => {
       findFirst: vi.fn(),
       create: vi.fn(),
     },
+    risk: {
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+    },
+    vendorAssessment: {
+      findUnique: vi.fn(),
+      upsert: vi.fn(),
+    },
     stageGateRequest: {
       update: vi.fn(),
     },
@@ -50,7 +62,10 @@ const { mockSession, mockPrisma } = vi.hoisted(() => {
       },
       authChallenge: {
         create: vi.fn(),
+        deleteMany: vi.fn(),
       },
+      $queryRaw: vi.fn(async () => [{ n: 99 }]),
+      $executeRaw: vi.fn(async () => 1),
       $transaction: vi.fn(async (cb: (tx: typeof txMock) => Promise<unknown>) => cb(txMock)),
     },
   };
@@ -83,10 +98,16 @@ vi.mock("../governance/alerts", () => ({
 }));
 
 import { GET as getAdminConfig } from "../../app/api/admin/config/route";
+import { POST as postAsset } from "../../app/api/assets/route";
 import { PATCH as patchAsset } from "../../app/api/assets/[id]/route";
+import { PATCH as patchRisk } from "../../app/api/risks/route";
+import { POST as postVendor } from "../../app/api/vendors/route";
 import { PATCH as patchGate } from "../../app/api/gates/route";
 import { PATCH as patchAppraisal } from "../../app/api/aaef/appraisals/route";
 import { POST as postPasskeyOptions } from "../../app/api/auth/passkey/options/route";
+import { isAssetAllowedForKey } from "../auth/telemetry-key";
+import { generateTotpCode, generateTotpSecret, verifyTotpCodeWithStep } from "../auth/mfa";
+import { getClientIp } from "../auth/rate-limit";
 
 describe("Security Controls on API Routes", () => {
   beforeEach(() => {
@@ -215,6 +236,20 @@ describe("Security Controls on API Routes", () => {
       asset: { lifecycleStage: "PILOT", autonomyLevel: "HUMAN_IN_THE_LOOP" },
     });
 
+    mockPrisma.aIAsset.findUniqueOrThrow.mockResolvedValue({
+      id: "asset-1",
+      isAgent: true,
+      ownerId: "u-owner",
+      overseerId: "u-overseer",
+      rolesLastReviewedAt: new Date(),
+      authorityRules: [{ id: "ar-1" }],
+      frameAssessments: [{ scores: [{ score: 1 }] }],
+      risks: [],
+      aaefAppraisals: [],
+      boundaryBreaches: [{ id: "b-1" }],
+    });
+    mockPrisma.governanceConfig.findUnique.mockResolvedValue(null);
+
     const missingOverrideReason = await patchGate(
       new Request("http://localhost/api/gates", {
         method: "PATCH",
@@ -276,5 +311,129 @@ describe("Security Controls on API Routes", () => {
     expect(res.status).toBe(200);
     const json = (await res.json()) as { allowCredentials: unknown[] };
     expect(json.allowCredentials).toEqual([]);
+  });
+
+  it("forces new assets to IDEA/ASSISTIVE and blocks cross-BU asset creation by Asset Owners", async () => {
+    mockSession.mockResolvedValue({
+      id: "u-uk",
+      email: "owner.uk@example.org",
+      name: "UK Owner",
+      role: "ASSET_OWNER",
+      businessUnitId: "bu-uk",
+    });
+
+    const crossBuCreate = await postAsset(
+      new Request("http://localhost/api/assets", {
+        method: "POST",
+        body: JSON.stringify({
+          name: "Bypass Agent",
+          description: "Attempting cross-BU production creation",
+          assetType: "AUTONOMOUS_AGENT",
+          businessUnitId: "bu-sg",
+          country: "Singapore",
+          lifecycleStage: "PRODUCTION",
+          autonomyLevel: "AUTONOMOUS",
+          dataSensitivity: "RESTRICTED",
+          sourcingType: "IN_HOUSE",
+          isAgent: true,
+        }),
+      }),
+    );
+    expect(crossBuCreate.status).toBe(403);
+
+    mockPrisma.aIAsset.findUnique.mockResolvedValue(null);
+    mockPrisma.aIAsset.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: "new-1",
+      ...data,
+    }));
+
+    const okCreate = await postAsset(
+      new Request("http://localhost/api/assets", {
+        method: "POST",
+        body: JSON.stringify({
+          name: "UK Agent",
+          description: "Valid BU creation",
+          assetType: "AUTONOMOUS_AGENT",
+          businessUnitId: "bu-uk",
+          country: "United Kingdom",
+          lifecycleStage: "PRODUCTION",
+          autonomyLevel: "AUTONOMOUS",
+          dataSensitivity: "INTERNAL",
+          sourcingType: "IN_HOUSE",
+          isAgent: true,
+        }),
+      }),
+    );
+    expect(okCreate.status).toBe(201);
+    const createdJson = (await okCreate.json()) as { asset: { lifecycleStage: string; autonomyLevel: string } };
+    expect(createdJson.asset.lifecycleStage).toBe("IDEA");
+    expect(createdJson.asset.autonomyLevel).toBe("ASSISTIVE");
+  });
+
+  it("blocks Asset Owners from closing/reducing risks or self-approving vendors", async () => {
+    mockSession.mockResolvedValue({
+      id: "u-uk",
+      email: "owner.uk@example.org",
+      name: "UK Owner",
+      role: "ASSET_OWNER",
+      businessUnitId: "bu-uk",
+    });
+
+    mockPrisma.risk.findUnique.mockResolvedValue({
+      id: "r-1",
+      status: "OPEN",
+      residualLikelihood: 4,
+      residualImpact: 4,
+      asset: { id: "a-uk", ownerId: "u-uk", overseerId: null, businessUnitId: "bu-uk" },
+    });
+
+    const closeRisk = await patchRisk(
+      new Request("http://localhost/api/risks", {
+        method: "PATCH",
+        body: JSON.stringify({ id: "r-1", status: "CLOSED", residualLikelihood: 1, residualImpact: 1 }),
+      }),
+    );
+    expect(closeRisk.status).toBe(403);
+
+    mockPrisma.aIAsset.findUnique.mockResolvedValue({
+      id: "a-uk",
+      ownerId: "u-uk",
+      overseerId: null,
+      businessUnitId: "bu-uk",
+    });
+
+    const approveVendor = await postVendor(
+      new Request("http://localhost/api/vendors", {
+        method: "POST",
+        body: JSON.stringify({
+          assetId: "a-uk",
+          vendorName: "VendorCo",
+          dataResidency: "UK",
+          zeroDataRetention: true,
+          status: "APPROVED",
+        }),
+      }),
+    );
+    expect(approveVendor.status).toBe(403);
+  });
+
+  it("enforces telemetry key asset scope, TOTP replay protection, and safe proxy IP extraction", () => {
+    expect(isAssetAllowedForKey([], "AI-001")).toBe(false);
+    expect(isAssetAllowedForKey(["AI-001"], "AI-001")).toBe(true);
+    expect(isAssetAllowedForKey(["AI-001"], "AI-002")).toBe(false);
+    expect(isAssetAllowedForKey(["*"], "AI-999")).toBe(true);
+
+    const secret = generateTotpSecret();
+    const now = 1_700_000_000_000;
+    const code = generateTotpCode(secret, now);
+    const first = verifyTotpCodeWithStep(secret, code, 1, now, null);
+    expect(first.valid).toBe(true);
+    const replay = verifyTotpCodeWithStep(secret, code, 1, now, first.step);
+    expect(replay.valid).toBe(false);
+
+    const req = new Request("http://localhost/api/auth/login", {
+      headers: { "x-forwarded-for": "1.2.3.4, 198.51.100.22" },
+    });
+    expect(getClientIp(req)).toBeNull();
   });
 });

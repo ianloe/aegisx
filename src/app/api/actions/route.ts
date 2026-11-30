@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ActionStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { canAccessAssetForWrite, hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 
 export async function GET() {
@@ -40,6 +41,15 @@ export async function POST(request: Request) {
   }
 
   const data = parsed.data;
+  if (data.assetId && auth.session.role === "ASSET_OWNER") {
+    const asset = await prisma.aIAsset.findUnique({ where: { id: data.assetId } });
+    if (!asset) {
+      return NextResponse.json({ error: "AI asset not found." }, { status: 404 });
+    }
+    if (!canAccessAssetForWrite(auth.session, asset)) {
+      return NextResponse.json({ error: "You do not have permission to create actions for assets outside your ownership or business unit." }, { status: 403 });
+    }
+  }
   const created = await prisma.$transaction(async (tx) => {
     const act = await tx.action.create({
       data: {
@@ -87,6 +97,16 @@ export async function PATCH(request: Request) {
   const before = await prisma.action.findUnique({ where: { id: parsed.data.id } });
   if (!before) {
     return NextResponse.json({ error: "Action not found." }, { status: 404 });
+  }
+  if (
+    before.ownerId !== auth.session.id &&
+    !hasPermission(auth.session.role, "aaef:signoff") &&
+    !hasPermission(auth.session.role, "admin:config")
+  ) {
+    return NextResponse.json(
+      { error: "Only the assigned action owner, Governance Office, or an Administrator can update this action." },
+      { status: 403 },
+    );
   }
 
   const updated = await prisma.$transaction(async (tx) => {

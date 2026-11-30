@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { authProvider } from "@/lib/auth/provider";
 import { setSessionCookie } from "@/lib/auth/session";
-import { verifyTotpCode } from "@/lib/auth/mfa";
+import { verifyTotpCodeWithStep } from "@/lib/auth/mfa";
 import { checkRateLimit, getClientIp } from "@/lib/auth/rate-limit";
 import { decryptSecret } from "@/lib/security/secret-crypto";
 import { prisma } from "@/lib/prisma";
@@ -25,12 +25,14 @@ const loginSchema = z.union([
 export async function POST(request: Request) {
   try {
     const ip = getClientIp(request);
-    const rate = checkRateLimit(`login:${ip}`, 10, 5 * 60 * 1000);
-    if (!rate.allowed) {
-      return NextResponse.json(
-        { error: `Too many sign-in attempts. Try again in ${rate.retryAfterSeconds}s.` },
-        { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } },
-      );
+    if (ip) {
+      const rate = checkRateLimit(`login:${ip}`, 10, 5 * 60 * 1000);
+      if (!rate.allowed) {
+        return NextResponse.json(
+          { error: `Too many sign-in attempts. Try again in ${rate.retryAfterSeconds}s.` },
+          { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } },
+        );
+      }
     }
 
     const body = await request.json();
@@ -70,11 +72,24 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "MFA is not active for this account." }, { status: 401 });
       }
 
-      if (!verifyTotpCode(decryptSecret(dbUser.mfaSecret), parsed.data.mfaCode)) {
-        return NextResponse.json({ error: "Invalid 6-digit authenticator code." }, { status: 401 });
+      const totpCheck = verifyTotpCodeWithStep(
+        decryptSecret(dbUser.mfaSecret),
+        parsed.data.mfaCode,
+        1,
+        Date.now(),
+        dbUser.lastTotpStep,
+      );
+      if (!totpCheck.valid || totpCheck.step === null) {
+        return NextResponse.json({ error: "Invalid or already-used 6-digit authenticator code." }, { status: 401 });
       }
 
-      await prisma.authChallenge.delete({ where: { id: challengeRow.id } });
+      await Promise.all([
+        prisma.authChallenge.delete({ where: { id: challengeRow.id } }),
+        prisma.user.update({
+          where: { id: dbUser.id },
+          data: { lastTotpStep: totpCheck.step },
+        }),
+      ]);
       const sessionUser = {
         id: dbUser.id,
         email: dbUser.email,
@@ -112,7 +127,7 @@ export async function POST(request: Request) {
 
     const dbUser = await prisma.user.findUnique({
       where: { id: user.id },
-      select: { mfaEnabled: true, mfaSecret: true },
+      select: { mfaEnabled: true, mfaSecret: true, lastTotpStep: true },
     });
 
     if (dbUser?.mfaEnabled && dbUser.mfaSecret) {
@@ -129,9 +144,20 @@ export async function POST(request: Request) {
         return NextResponse.json({ mfaRequired: true, challengeToken });
       }
 
-      if (!verifyTotpCode(decryptSecret(dbUser.mfaSecret), parsed.data.mfaCode)) {
-        return NextResponse.json({ error: "Invalid 6-digit authenticator code." }, { status: 401 });
+      const totpCheck = verifyTotpCodeWithStep(
+        decryptSecret(dbUser.mfaSecret),
+        parsed.data.mfaCode,
+        1,
+        Date.now(),
+        dbUser.lastTotpStep,
+      );
+      if (!totpCheck.valid || totpCheck.step === null) {
+        return NextResponse.json({ error: "Invalid or already-used 6-digit authenticator code." }, { status: 401 });
       }
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { lastTotpStep: totpCheck.step },
+      });
     }
 
     await setSessionCookie(user);

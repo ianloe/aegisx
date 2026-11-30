@@ -16,12 +16,14 @@ const verifySchema = z.object({
 
 export async function POST(request: Request) {
   const ip = getClientIp(request);
-  const rate = checkRateLimit(`passkey:${ip}`, 10, 5 * 60 * 1000);
-  if (!rate.allowed) {
-    return NextResponse.json(
-      { error: `Too many passkey attempts. Try again in ${rate.retryAfterSeconds}s.` },
-      { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } },
-    );
+  if (ip) {
+    const rate = checkRateLimit(`passkey:${ip}`, 10, 5 * 60 * 1000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: `Too many passkey attempts. Try again in ${rate.retryAfterSeconds}s.` },
+        { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } },
+      );
+    }
   }
 
   const body = await request.json();
