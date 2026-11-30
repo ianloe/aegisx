@@ -56,7 +56,7 @@ export function IntegrationsClient({
   const [alertRules, setAlertRules] = useState<AlertRuleRow[]>(initialAlertRules);
   const [telemetryKeys, setTelemetryKeys] = useState<TelemetryKeyRow[]>(initialTelemetryKeys);
   const [newKeyName, setNewKeyName] = useState("");
-  const [newKeyAssetScope, setNewKeyAssetScope] = useState<string>("*");
+  const [newKeyAssetScopes, setNewKeyAssetScopes] = useState<string[]>(["*"]);
   const [createdPlaintextKey, setCreatedPlaintextKey] = useState<string | null>(null);
   const [simAssetCode, setSimAssetCode] = useState(assets[0]?.assetCode || "");
   const [simAmount, setSimAmount] = useState("1250");
@@ -156,12 +156,14 @@ except (UsageLimitExceeded, UnexpectedModelBehavior) as exc:
                   setStatusMsg(null);
                   setErrorMsg(null);
                   setCreatedPlaintextKey(null);
+                  const allowedAssetCodes =
+                    newKeyAssetScopes.length > 0 ? newKeyAssetScopes : ["*"];
                   const res = await fetch("/api/telemetry/keys", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
                       name: newKeyName,
-                      allowedAssetCodes: [newKeyAssetScope],
+                      allowedAssetCodes,
                     }),
                   });
                   const data = await res.json();
@@ -169,35 +171,60 @@ except (UsageLimitExceeded, UnexpectedModelBehavior) as exc:
                     setTelemetryKeys((prev) => [data.key, ...prev]);
                     setCreatedPlaintextKey(data.plaintextToken);
                     setNewKeyName("");
-                    setNewKeyAssetScope("*");
+                    setNewKeyAssetScopes(["*"]);
                     setStatusMsg(`Created telemetry API key "${data.key.name}".`);
                   } else {
                     setErrorMsg(data.error || "Failed to create API key.");
                   }
                 }}
-                className="flex flex-wrap gap-2"
+                className="space-y-2"
               >
-                <Input
-                  required
-                  className="flex-1 min-w-[180px]"
-                  placeholder="Key name (e.g. Langfuse Production)"
-                  value={newKeyName}
-                  onChange={(e) => setNewKeyName(e.target.value)}
-                />
-                <select
-                  aria-label="Allowed asset scope"
-                  className="h-9 rounded-md border border-input bg-background px-2 text-xs"
-                  value={newKeyAssetScope}
-                  onChange={(e) => setNewKeyAssetScope(e.target.value)}
-                >
-                  <option value="*">All assets (*)</option>
-                  {assets.map((a) => (
-                    <option key={a.id} value={a.assetCode}>
-                      {a.assetCode} — {a.name}
-                    </option>
-                  ))}
-                </select>
-                <Button type="submit">Generate Key</Button>
+                <div className="flex flex-wrap gap-2">
+                  <Input
+                    required
+                    className="flex-1 min-w-[180px]"
+                    placeholder="Key name (e.g. Langfuse Production)"
+                    value={newKeyName}
+                    onChange={(e) => setNewKeyName(e.target.value)}
+                  />
+                  <Button type="submit">Generate Key</Button>
+                </div>
+                <div className="rounded-md border border-input bg-background p-2">
+                  <div className="text-[11px] font-medium text-muted-foreground mb-1">
+                    Allowed asset scope (select All or one/more specific assets)
+                  </div>
+                  <div className="flex flex-wrap gap-2 max-h-24 overflow-y-auto text-xs">
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newKeyAssetScopes.includes("*")}
+                        onChange={(e) =>
+                          setNewKeyAssetScopes(e.target.checked ? ["*"] : assets[0] ? [assets[0].assetCode] : ["*"])
+                        }
+                      />
+                      <span>All assets (*)</span>
+                    </label>
+                    {assets.map((a) => {
+                      const checked = !newKeyAssetScopes.includes("*") && newKeyAssetScopes.includes(a.assetCode);
+                      return (
+                        <label key={a.id} className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const current = newKeyAssetScopes.filter((c) => c !== "*");
+                              const next = e.target.checked
+                                ? [...current, a.assetCode]
+                                : current.filter((c) => c !== a.assetCode);
+                              setNewKeyAssetScopes(next.length > 0 ? next : ["*"]);
+                            }}
+                          />
+                          <span>{a.assetCode}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
               </form>
             )}
 

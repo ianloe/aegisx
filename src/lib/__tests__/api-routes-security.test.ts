@@ -112,7 +112,7 @@ import { isAssetAllowedForKey } from "../auth/telemetry-key";
 import { assetReadScopeWhere, canAccessAssetForRead } from "../rbac";
 import { decryptSecret, encryptSecret } from "../security/secret-crypto";
 import { generateTotpCode, generateTotpSecret, verifyTotpCodeWithStep } from "../auth/mfa";
-import { getClientIp } from "../auth/rate-limit";
+import { checkRateLimit, getClientIp, peekRateLimit } from "../auth/rate-limit";
 
 describe("Security Controls on API Routes", () => {
   beforeEach(() => {
@@ -524,5 +524,14 @@ describe("Security Controls on API Routes", () => {
       if (prevSess === undefined) delete process.env.SESSION_SECRET;
       else process.env.SESSION_SECRET = prevSess;
     }
+  });
+
+  it("peekRateLimit blocks further requests once failure threshold is reached without incrementing", () => {
+    const key = `test-peek:${Date.now()}`;
+    expect(peekRateLimit(key, 3, 60_000).allowed).toBe(true);
+    checkRateLimit(key, 3, 60_000);
+    checkRateLimit(key, 3, 60_000);
+    checkRateLimit(key, 3, 60_000);
+    expect(peekRateLimit(key, 3, 60_000).allowed).toBe(false);
   });
 });

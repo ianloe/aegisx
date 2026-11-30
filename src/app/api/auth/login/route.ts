@@ -4,7 +4,7 @@ import { z } from "zod";
 import { authProvider } from "@/lib/auth/provider";
 import { setSessionCookie } from "@/lib/auth/session";
 import { verifyTotpCodeWithStep } from "@/lib/auth/mfa";
-import { checkRateLimit, getClientIp } from "@/lib/auth/rate-limit";
+import { checkRateLimit, getClientIp, peekRateLimit } from "@/lib/auth/rate-limit";
 import { decryptSecret } from "@/lib/security/secret-crypto";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit";
@@ -119,10 +119,30 @@ export async function POST(request: Request) {
     }
 
     const normalizedEmail = parsed.data.email.trim().toLowerCase();
+    if (ip) {
+      const emailIpPeek = peekRateLimit(`login-fail:${normalizedEmail}:${ip}`, 10, 15 * 60 * 1000);
+      if (!emailIpPeek.allowed) {
+        return NextResponse.json(
+          { error: `Too many failed sign-in attempts for this account from your address. Try again in ${emailIpPeek.retryAfterSeconds}s.` },
+          { status: 429, headers: { "Retry-After": String(emailIpPeek.retryAfterSeconds) } },
+        );
+      }
+    }
+    const emailPeek = peekRateLimit(`login-fail:${normalizedEmail}`, 25, 15 * 60 * 1000);
+    if (!emailPeek.allowed) {
+      return NextResponse.json(
+        { error: `Too many failed sign-in attempts for this account. Try again in ${emailPeek.retryAfterSeconds}s.` },
+        { status: 429, headers: { "Retry-After": String(emailPeek.retryAfterSeconds) } },
+      );
+    }
+
     const user = await authProvider.authenticateCredentials(parsed.data.email, parsed.data.password);
     if (!user) {
       log("warn", "Failed login attempt", { email: parsed.data.email });
-      const failRate = checkRateLimit(`login-fail:${normalizedEmail}`, 15, 5 * 60 * 1000);
+      if (ip) {
+        checkRateLimit(`login-fail:${normalizedEmail}:${ip}`, 10, 15 * 60 * 1000);
+      }
+      const failRate = checkRateLimit(`login-fail:${normalizedEmail}`, 25, 15 * 60 * 1000);
       if (!failRate.allowed) {
         return NextResponse.json(
           { error: `Too many failed sign-in attempts for this account. Try again in ${failRate.retryAfterSeconds}s.` },

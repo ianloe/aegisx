@@ -18,6 +18,27 @@ function pruneExpiredBuckets(windowMs: number, nowMs: number): void {
 }
 
 /**
+ * Checks whether a rate-limit key has already reached its cap without recording a new attempt.
+ */
+export function peekRateLimit(
+  key: string,
+  maxAttempts = 10,
+  windowMs = 5 * 60 * 1000,
+  nowMs = Date.now(),
+): { allowed: boolean; retryAfterSeconds: number } {
+  const bucket = buckets.get(key);
+  if (!bucket) return { allowed: true, retryAfterSeconds: 0 };
+  const cutoff = nowMs - windowMs;
+  bucket.timestamps = bucket.timestamps.filter((t) => t > cutoff);
+  if (bucket.timestamps.length >= maxAttempts) {
+    const oldest = bucket.timestamps[0] ?? nowMs;
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - nowMs) / 1000));
+    return { allowed: false, retryAfterSeconds };
+  }
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+/**
  * In-memory sliding-window rate limiter for auth endpoints.
  */
 export function checkRateLimit(
