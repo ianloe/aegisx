@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { RoleCode } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth/session";
 import { hasPermission, Permission } from "@/lib/rbac";
@@ -13,6 +14,7 @@ export interface TelemetryAuthResult {
   keyId: string | null;
   allowedAssetCodes: string[];
   maxBenefitAmount: number | null;
+  session?: { id: string; role: RoleCode; businessUnitId: string | null };
 }
 
 export function isAssetAllowedForKey(allowedAssetCodes: string[], assetCode: string): boolean {
@@ -88,6 +90,11 @@ export async function authenticateTelemetryOrSession(
       keyId: null,
       allowedAssetCodes: ["*"],
       maxBenefitAmount: null,
+      session: {
+        id: session.id,
+        role: session.role,
+        businessUnitId: session.businessUnitId,
+      },
     },
   };
 }

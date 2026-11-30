@@ -1,7 +1,7 @@
 import { RoleCode } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/rbac";
+import { assetReadScopeWhere, hasPermission } from "@/lib/rbac";
 import { FrameClient } from "@/components/frame/FrameClient";
 
 export const dynamic = "force-dynamic";
@@ -14,9 +14,11 @@ export default async function FramePage({
   const session = await requirePageSession();
   const role = session.role as RoleCode;
   const sp = await searchParams;
+  const assetWhere = assetReadScopeWhere(session);
 
   const [assets, criteria, assessments, authorityRules, cadenceCfg] = await Promise.all([
     prisma.aIAsset.findMany({
+      where: assetWhere,
       include: {
         owner: { select: { name: true } },
         overseer: { select: { name: true } },
@@ -29,6 +31,7 @@ export default async function FramePage({
       orderBy: { sortOrder: "asc" },
     }),
     prisma.frameAssessment.findMany({
+      where: { asset: assetWhere },
       include: {
         assessor: { select: { name: true } },
         scores: { include: { criterion: { select: { dimension: true, code: true, title: true } } } },
@@ -36,6 +39,7 @@ export default async function FramePage({
       orderBy: { assessedAt: "desc" },
     }),
     prisma.authorityRule.findMany({
+      where: { asset: assetWhere },
       orderBy: [{ version: "desc" }, { decisionType: "asc" }],
     }),
     prisma.governanceConfig.findUnique({ where: { key: "GOVERNANCE_CADENCE" } }),

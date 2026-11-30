@@ -4,7 +4,7 @@ import { RuntimeGateStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth/session";
 import { authenticateTelemetryOrSession, isAssetAllowedForKey } from "@/lib/auth/telemetry-key";
-import { hasPermission } from "@/lib/rbac";
+import { canAccessAssetForRead, hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 import { dispatchAlert } from "@/lib/governance/alerts";
 import { convertCurrency } from "@/lib/governance/budget-and-gate";
@@ -39,6 +39,12 @@ export async function GET(
 
   if (!asset) {
     return NextResponse.json({ error: `Asset "${code}" not found.` }, { status: 404 });
+  }
+  if (authRes.auth.session && !canAccessAssetForRead(authRes.auth.session, asset)) {
+    return NextResponse.json(
+      { error: "Forbidden: asset is outside your ownership or business unit." },
+      { status: 403 },
+    );
   }
   if (authRes.auth.keyId && !isAssetAllowedForKey(authRes.auth.allowedAssetCodes, asset.assetCode)) {
     return NextResponse.json(

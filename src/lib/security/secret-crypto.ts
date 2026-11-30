@@ -23,6 +23,17 @@ function getRawSecretMaterial(): string {
   return "dev-only-insecure-session-secret-do-not-use-in-prod";
 }
 
+export function validateSecretConfig(): void {
+  getRawSecretMaterial();
+  const sessSecret = process.env.SESSION_SECRET?.trim();
+  if (
+    process.env.NODE_ENV === "production" &&
+    (!sessSecret || sessSecret.length < 32 || sessSecret.includes("CHANGE_ME"))
+  ) {
+    throw new Error("SESSION_SECRET must be at least 32 characters and not a placeholder in production.");
+  }
+}
+
 function getKey(): Buffer {
   return crypto.createHash("sha256").update(`aegis-secret-encryption-v1:${getRawSecretMaterial()}`).digest();
 }

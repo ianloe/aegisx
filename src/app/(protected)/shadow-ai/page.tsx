@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/rbac";
+import { assetReadScopeWhere, canAccessAssetForRead, hasPermission } from "@/lib/rbac";
 import { prisma } from "@/lib/prisma";
 import { ShadowAiClient } from "@/components/shadow-ai/ShadowAiClient";
 
@@ -12,9 +12,21 @@ export default async function ShadowAiPage() {
   if (!hasPermission(session.role, "assets:read")) redirect("/");
 
   const candidates = await prisma.shadowAiCandidate.findMany({
+    where:
+      session.role === "ASSET_OWNER"
+        ? { OR: [{ matchedAssetId: null }, { matchedAsset: assetReadScopeWhere(session) }] }
+        : undefined,
     include: {
       matchedAsset: {
-        select: { id: true, assetCode: true, name: true, lifecycleStage: true },
+        select: {
+          id: true,
+          assetCode: true,
+          name: true,
+          lifecycleStage: true,
+          ownerId: true,
+          overseerId: true,
+          businessUnitId: true,
+        },
       },
     },
     orderBy: { lastSeenAt: "desc" },
@@ -44,7 +56,15 @@ export default async function ShadowAiPage() {
           bytesUploaded: c.bytesUploaded,
           uniqueUsers: c.uniqueUsers,
           status: c.status,
-          matchedAsset: c.matchedAsset,
+          matchedAsset:
+            c.matchedAsset && canAccessAssetForRead(session, c.matchedAsset)
+              ? {
+                  id: c.matchedAsset.id,
+                  assetCode: c.matchedAsset.assetCode,
+                  name: c.matchedAsset.name,
+                  lifecycleStage: c.matchedAsset.lifecycleStage,
+                }
+              : null,
           notes: c.notes,
           firstSeenAt: c.firstSeenAt.toISOString(),
           lastSeenAt: c.lastSeenAt.toISOString(),

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AaefDimension, AppraisalCycleType, AppraisalStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { assetReadScopeWhere } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 import {
   assignPerformanceProfile,
@@ -19,9 +20,11 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const assetId = searchParams.get("assetId") || undefined;
 
+  const assetWhere = assetReadScopeWhere(auth.session);
+
   // Refresh due/overdue statuses on non-completed appraisals
   const pending = await prisma.aaefAppraisal.findMany({
-    where: { status: { not: "COMPLETED" } },
+    where: { status: { not: "COMPLETED" }, asset: assetWhere },
     select: { id: true, dueDate: true, completedAt: true, status: true },
   });
   for (const p of pending) {
@@ -32,7 +35,10 @@ export async function GET(request: Request) {
   }
 
   const appraisals = await prisma.aaefAppraisal.findMany({
-    where: assetId ? { assetId } : undefined,
+    where: {
+      ...(assetId ? { assetId } : {}),
+      asset: assetWhere,
+    },
     include: {
       asset: { select: { id: true, assetCode: true, name: true, ownerId: true } },
       assessor: { select: { id: true, name: true } },

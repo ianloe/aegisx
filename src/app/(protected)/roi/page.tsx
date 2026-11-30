@@ -1,7 +1,7 @@
 import { RoleCode } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/rbac";
+import { assetReadScopeWhere, hasPermission } from "@/lib/rbac";
 import { RoiClient } from "@/components/roi/RoiClient";
 import { DEFAULT_FINANCIAL_CONFIG, FinancialConfig } from "@/lib/governance/roi-engine";
 
@@ -13,6 +13,7 @@ export default async function RoiPage() {
 
   const [assets, valueModels, finCfg] = await Promise.all([
     prisma.aIAsset.findMany({
+      where: assetReadScopeWhere(session),
       include: {
         businessUnit: { select: { name: true } },
         costItems: { orderBy: { quarter: "asc" } },

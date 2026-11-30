@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { RoleCode } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/rbac";
+import { canAccessAssetForRead, hasPermission } from "@/lib/rbac";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -49,7 +49,7 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
     },
   });
 
-  if (!asset) notFound();
+  if (!asset || !canAccessAssetForRead(session, asset)) notFound();
 
   const evidence = await prisma.evidence.findMany({
     where: { entityType: "ASSET", entityId: asset.id },

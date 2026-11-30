@@ -3,7 +3,7 @@ import { z } from "zod";
 import { Severity } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/rbac";
+import { assetReadScopeWhere, hasPermission } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 import { dispatchAlert } from "@/lib/governance/alerts";
 import { recordBoundaryBreach } from "@/lib/governance/breach-service";
@@ -18,7 +18,10 @@ export async function GET(request: Request) {
   const assetId = searchParams.get("assetId") || undefined;
 
   const breaches = await prisma.boundaryBreach.findMany({
-    where: assetId ? { assetId } : undefined,
+    where: {
+      ...(assetId ? { assetId } : {}),
+      asset: assetReadScopeWhere(auth.session),
+    },
     include: {
       asset: { select: { id: true, assetCode: true, name: true } },
       authorityRule: { select: { id: true, decisionType: true, scopeDescription: true } },

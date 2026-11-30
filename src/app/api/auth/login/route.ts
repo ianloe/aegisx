@@ -111,17 +111,24 @@ export async function POST(request: Request) {
     }
 
     const normalizedEmail = parsed.data.email.trim().toLowerCase();
-    const emailRate = checkRateLimit(`login-email:${normalizedEmail}`, 25, 15 * 60 * 1000);
-    if (!emailRate.allowed) {
-      return NextResponse.json(
-        { error: `Too many sign-in attempts for this account. Try again in ${emailRate.retryAfterSeconds}s.` },
-        { status: 429, headers: { "Retry-After": String(emailRate.retryAfterSeconds) } },
-      );
+    if (ip) {
+      const emailIpRate = checkRateLimit(`login-email:${normalizedEmail}:${ip}`, 10, 15 * 60 * 1000);
+      if (!emailIpRate.allowed) {
+        return NextResponse.json(
+          { error: `Too many sign-in attempts for this account from your address. Try again in ${emailIpRate.retryAfterSeconds}s.` },
+          { status: 429, headers: { "Retry-After": String(emailIpRate.retryAfterSeconds) } },
+        );
+      }
     }
 
     const user = await authProvider.authenticateCredentials(parsed.data.email, parsed.data.password);
     if (!user) {
       log("warn", "Failed login attempt", { email: parsed.data.email });
+      const failRate = checkRateLimit(`login-fail:${normalizedEmail}`, 5, 15 * 60 * 1000);
+      if (!failRate.allowed) {
+        // Progressive delay instead of hard lockout so attackers cannot lock out a named account
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
       return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
 

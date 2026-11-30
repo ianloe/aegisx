@@ -109,6 +109,7 @@ import { PATCH as patchGate } from "../../app/api/gates/route";
 import { PATCH as patchAppraisal } from "../../app/api/aaef/appraisals/route";
 import { POST as postPasskeyOptions } from "../../app/api/auth/passkey/options/route";
 import { isAssetAllowedForKey } from "../auth/telemetry-key";
+import { assetReadScopeWhere, canAccessAssetForRead } from "../rbac";
 import { generateTotpCode, generateTotpSecret, verifyTotpCodeWithStep } from "../auth/mfa";
 import { getClientIp } from "../auth/rate-limit";
 
@@ -488,5 +489,15 @@ describe("Security Controls on API Routes", () => {
     });
     const res = proxy(req);
     expect(res.status).toBe(403);
+  });
+
+  it("scopes assetReadScopeWhere and canAccessAssetForRead to owner/overseer/BU for ASSET_OWNER", () => {
+    const owner = { id: "u-uk", role: "ASSET_OWNER" as const, businessUnitId: "bu-uk" };
+    expect(assetReadScopeWhere(owner)).toEqual({
+      OR: [{ ownerId: "u-uk" }, { overseerId: "u-uk" }, { businessUnitId: "bu-uk" }],
+    });
+    expect(assetReadScopeWhere({ id: "u-gov", role: "GOVERNANCE_OFFICE", businessUnitId: null })).toEqual({});
+    expect(canAccessAssetForRead(owner, { ownerId: "u-sg", overseerId: null, businessUnitId: "bu-sg" })).toBe(false);
+    expect(canAccessAssetForRead(owner, { ownerId: "u-sg", overseerId: null, businessUnitId: "bu-uk" })).toBe(true);
   });
 });

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { MetricClassification } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
+import { assetReadScopeWhere } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 import { computeFrameSummary } from "@/lib/governance/frame-scoring";
 
@@ -14,7 +15,10 @@ export async function GET(request: Request) {
   const assetId = searchParams.get("assetId") || undefined;
 
   const assessments = await prisma.frameAssessment.findMany({
-    where: assetId ? { assetId } : undefined,
+    where: {
+      ...(assetId ? { assetId } : {}),
+      asset: assetReadScopeWhere(auth.session),
+    },
     include: {
       asset: { select: { id: true, assetCode: true, name: true } },
       assessor: { select: { id: true, name: true } },

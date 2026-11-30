@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/prisma";
+import { requirePageSession } from "@/lib/auth/session";
+import { assetReadScopeWhere } from "@/lib/rbac";
 import { ExecutiveDashboardClient } from "@/components/dashboard/ExecutiveDashboardClient";
 import { DEFAULT_RISK_APPETITE, RiskAppetiteThresholds } from "@/lib/governance/risk-scoring";
 import { DEFAULT_FINANCIAL_CONFIG, FinancialConfig } from "@/lib/governance/roi-engine";
@@ -6,8 +8,12 @@ import { DEFAULT_FINANCIAL_CONFIG, FinancialConfig } from "@/lib/governance/roi-
 export const dynamic = "force-dynamic";
 
 export default async function DashboardHomePage() {
+  const session = await requirePageSession();
+  const assetWhere = assetReadScopeWhere(session);
+
   const [assets, businessUnits, appetiteCfg, finCfg, shadowCandidates] = await Promise.all([
     prisma.aIAsset.findMany({
+      where: assetWhere,
       include: {
         businessUnit: { select: { id: true, code: true, name: true } },
         frameAssessments: {

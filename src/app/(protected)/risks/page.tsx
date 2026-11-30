@@ -1,7 +1,7 @@
 import { RoleCode } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/auth/session";
-import { canAccessAssetForRead, hasPermission } from "@/lib/rbac";
+import { assetReadScopeWhere, canAccessAssetForRead, hasPermission } from "@/lib/rbac";
 import { RiskClient } from "@/components/risks/RiskClient";
 import { DEFAULT_RISK_APPETITE, RiskAppetiteThresholds } from "@/lib/governance/risk-scoring";
 
@@ -10,9 +10,11 @@ export const dynamic = "force-dynamic";
 export default async function RisksPage() {
   const session = await requirePageSession();
   const role = session.role as RoleCode;
+  const assetWhere = assetReadScopeWhere(session);
 
   const [risks, controls, frameworks, incidents, assets, users, appetiteCfg] = await Promise.all([
     prisma.risk.findMany({
+      where: { asset: assetWhere },
       include: {
         asset: {
           select: {
@@ -48,6 +50,7 @@ export default async function RisksPage() {
       orderBy: { code: "asc" },
     }),
     prisma.incident.findMany({
+      where: { asset: assetWhere },
       include: {
         asset: { select: { id: true, assetCode: true, name: true, ownerId: true, overseerId: true, businessUnitId: true } },
         risk: { select: { id: true, riskCode: true, title: true } },
@@ -55,6 +58,7 @@ export default async function RisksPage() {
       orderBy: { occurredAt: "desc" },
     }),
     prisma.aIAsset.findMany({
+      where: assetWhere,
       select: { id: true, assetCode: true, name: true, ownerId: true, overseerId: true, businessUnitId: true },
       orderBy: { assetCode: "asc" },
     }),

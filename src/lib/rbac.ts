@@ -79,3 +79,24 @@ export function canAccessAssetForRead(
     (user.businessUnitId !== null && asset.businessUnitId === user.businessUnitId)
   );
 }
+
+/**
+ * Shared Prisma `where` filter for `AIAsset` read queries.
+ * Restricts `ASSET_OWNER` to assets they own, oversee, or belong to their business unit.
+ */
+export function assetReadScopeWhere(user: {
+  id: string;
+  role: RoleCode;
+  businessUnitId: string | null;
+}) {
+  if (user.role !== "ASSET_OWNER") {
+    return {};
+  }
+  return {
+    OR: [
+      { ownerId: user.id },
+      { overseerId: user.id },
+      ...(user.businessUnitId ? [{ businessUnitId: user.businessUnitId }] : []),
+    ],
+  };
+}

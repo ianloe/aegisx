@@ -133,8 +133,16 @@ function computeLegacy8715Hash(params: {
 
 /**
  * Verifies the SHA-256 hash chain across all stored audit log entries (paginated).
+ * When `checkpointAfter` (or `AUDIT_CHECKPOINT_AT`) is provided, entries older than the
+ * checkpoint are checked for chain linkage while content-hash verification starts at the checkpoint.
  */
-export async function verifyAuditLogChain(db: PrismaClient, batchSize = 1000): Promise<{
+export async function verifyAuditLogChain(
+  db: PrismaClient,
+  batchSize = 1000,
+  checkpointAfter: Date | undefined = process.env.AUDIT_CHECKPOINT_AT
+    ? new Date(process.env.AUDIT_CHECKPOINT_AT)
+    : undefined,
+): Promise<{
   valid: boolean;
   checked: number;
   brokenEntryId?: string;
@@ -142,6 +150,8 @@ export async function verifyAuditLogChain(db: PrismaClient, batchSize = 1000): P
   let previousChainedHash: string | null = null;
   let checked = 0;
   let skip = 0;
+  const validCheckpoint =
+    checkpointAfter && !Number.isNaN(checkpointAfter.getTime()) ? checkpointAfter : undefined;
 
   while (true) {
     const entries = await db.auditLogEntry.findMany({
@@ -160,29 +170,31 @@ export async function verifyAuditLogChain(db: PrismaClient, batchSize = 1000): P
       if (previousChainedHash !== null && entry.prevHash !== previousChainedHash) {
         return { valid: false, checked, brokenEntryId: entry.id };
       }
-      const recomputedV2 = computeAuditEntryHash({
-        prevHash: entry.prevHash ?? "GENESIS",
-        actorId: entry.actorId,
-        actorEmail: entry.actorEmail,
-        action: entry.action,
-        entityType: entry.entityType,
-        entityId: entry.entityId,
-        beforeState: entry.beforeState,
-        afterState: entry.afterState,
-        createdAt: entry.createdAt,
-      });
-      const recomputedLegacy = computeLegacy8715Hash({
-        prevHash: entry.prevHash ?? "GENESIS",
-        actorId: entry.actorId,
-        actorEmail: entry.actorEmail,
-        action: entry.action,
-        entityType: entry.entityType,
-        entityId: entry.entityId,
-        beforeState: entry.beforeState,
-        afterState: entry.afterState,
-      });
-      if (recomputedV2 !== entry.entryHash && recomputedLegacy !== entry.entryHash) {
-        return { valid: false, checked, brokenEntryId: entry.id };
+      if (!validCheckpoint || entry.createdAt.getTime() >= validCheckpoint.getTime()) {
+        const recomputedV2 = computeAuditEntryHash({
+          prevHash: entry.prevHash ?? "GENESIS",
+          actorId: entry.actorId,
+          actorEmail: entry.actorEmail,
+          action: entry.action,
+          entityType: entry.entityType,
+          entityId: entry.entityId,
+          beforeState: entry.beforeState,
+          afterState: entry.afterState,
+          createdAt: entry.createdAt,
+        });
+        const recomputedLegacy = computeLegacy8715Hash({
+          prevHash: entry.prevHash ?? "GENESIS",
+          actorId: entry.actorId,
+          actorEmail: entry.actorEmail,
+          action: entry.action,
+          entityType: entry.entityType,
+          entityId: entry.entityId,
+          beforeState: entry.beforeState,
+          afterState: entry.afterState,
+        });
+        if (recomputedV2 !== entry.entryHash && recomputedLegacy !== entry.entryHash) {
+          return { valid: false, checked, brokenEntryId: entry.id };
+        }
       }
       previousChainedHash = entry.entryHash;
     }

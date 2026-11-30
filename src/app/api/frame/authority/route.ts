@@ -3,7 +3,7 @@ import { z } from "zod";
 import { AuthorityDecisionType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
-import { canAccessAssetForWrite } from "@/lib/rbac";
+import { assetReadScopeWhere, canAccessAssetForWrite } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 
 export async function GET(request: Request) {
@@ -14,7 +14,10 @@ export async function GET(request: Request) {
   const assetId = searchParams.get("assetId") || undefined;
 
   const rules = await prisma.authorityRule.findMany({
-    where: assetId ? { assetId } : undefined,
+    where: {
+      ...(assetId ? { assetId } : {}),
+      asset: assetReadScopeWhere(auth.session),
+    },
     include: {
       asset: { select: { id: true, assetCode: true, name: true } },
       createdBy: { select: { id: true, name: true } },

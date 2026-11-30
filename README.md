@@ -24,7 +24,7 @@ An evidence-based enterprise AI governance and agent appraisal web application o
 - **FRAME & AAEF Operationalisation**: Conduct structured FRAME maturity assessments (0 to 4 rubrics), run AAEF appraisal cycles with dynamic profile assignment, and enforce lifecycle stage-gate readiness checks.
 - **Risk Register, Incidents & Regulatory Crosswalks**: Track 5x5 risk postures against configurable risk appetite thresholds and map controls to **IMDA Model AI Governance Framework**, **ISO/IEC 42001**, **NIST AI RMF**, and **EU AI Act**.
 - **Value, ROI & Board Reporting**: Separate Measured, Estimated, and Assumed benefits with SGD/USD currency conversion, Risk-Adjusted ROI, Value-at-Risk, CSV import/export, and one-click A4 PDF Board Pack generation.
-- **Enterprise Readiness**: Role-based access control (6 governance roles), immutable audit logging (`/audit`), OIDC/SSO readiness, an interactive User Manual (`/manual`), and an Online Training Portal (`/learn`).
+- **Enterprise Readiness**: Role-based access control (6 governance roles), append-only hash-chained audit logging (`/audit`), OIDC/SSO readiness, an interactive User Manual (`/manual`), and an Online Training Portal (`/learn`).
 
 ---
 

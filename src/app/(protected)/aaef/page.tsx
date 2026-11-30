@@ -1,7 +1,7 @@
 import { RoleCode } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/rbac";
+import { assetReadScopeWhere, hasPermission } from "@/lib/rbac";
 import { AaefClient } from "@/components/aaef/AaefClient";
 import { evaluateScheduleStatus, ProfileRuleConfig } from "@/lib/governance/aaef-engine";
 
@@ -15,10 +15,11 @@ export default async function AaefPage({
   const session = await requirePageSession();
   const role = session.role as RoleCode;
   const sp = await searchParams;
+  const assetWhere = assetReadScopeWhere(session);
 
   // Refresh due/overdue statuses automatically
   const pending = await prisma.aaefAppraisal.findMany({
-    where: { status: { not: "COMPLETED" } },
+    where: { status: { not: "COMPLETED" }, asset: assetWhere },
     select: { id: true, dueDate: true, completedAt: true, status: true },
   });
   for (const p of pending) {
@@ -30,7 +31,7 @@ export default async function AaefPage({
 
   const [agents, profiles, appraisals, breaches] = await Promise.all([
     prisma.aIAsset.findMany({
-      where: { isAgent: true },
+      where: { AND: [{ isAgent: true }, assetWhere] },
       include: {
         businessUnit: { select: { name: true } },
         owner: { select: { name: true } },
@@ -40,6 +41,7 @@ export default async function AaefPage({
     }),
     prisma.performanceProfile.findMany({ orderBy: { sortOrder: "asc" } }),
     prisma.aaefAppraisal.findMany({
+      where: { asset: assetWhere },
       include: {
         asset: { select: { id: true, assetCode: true, name: true } },
         assessor: { select: { name: true } },
@@ -51,6 +53,7 @@ export default async function AaefPage({
       orderBy: { dueDate: "desc" },
     }),
     prisma.boundaryBreach.findMany({
+      where: { asset: assetWhere },
       include: {
         asset: { select: { assetCode: true, name: true } },
         authorityRule: { select: { decisionType: true, scopeDescription: true } },

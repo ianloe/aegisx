@@ -1,7 +1,7 @@
 import { RoleCode } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/auth/session";
-import { hasPermission } from "@/lib/rbac";
+import { assetReadScopeWhere, hasPermission } from "@/lib/rbac";
 import { VendorsClient } from "@/components/vendors/VendorsClient";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +11,7 @@ export default async function VendorsPage() {
   const canEdit = hasPermission(session.role as RoleCode, "assets:write");
 
   const assets = await prisma.aIAsset.findMany({
-    where: { sourcingType: "VENDOR" },
+    where: { AND: [{ sourcingType: "VENDOR" }, assetReadScopeWhere(session)] },
     include: {
       businessUnit: { select: { name: true } },
       vendorAssessment: {

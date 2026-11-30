@@ -35,6 +35,7 @@ export async function POST(request: Request) {
         riskCode: true,
         assetId: true,
         status: true,
+        treatment: true,
         residualLikelihood: true,
         residualImpact: true,
         asset: { select: { ownerId: true, overseerId: true, businessUnitId: true } },
@@ -93,6 +94,18 @@ export async function POST(request: Request) {
     const resL = Math.max(1, Math.min(5, Number(r.residualLikelihood) || 2));
     const resI = Math.max(1, Math.min(5, Number(r.residualImpact) || 2));
     const existingRisk = existingRiskByCode.get(riskCode);
+    if (!hasPermission(auth.session.role, "aaef:signoff")) {
+      if (
+        (status === "ACCEPTED" && existingRisk?.status !== "ACCEPTED") ||
+        (treatment === "ACCEPT" && existingRisk?.treatment !== "ACCEPT")
+      ) {
+        errors.push({
+          row: rowNum,
+          message: `Forbidden: Governance Office or Admin approval is required to accept risk "${riskCode}".`,
+        });
+        return;
+      }
+    }
     if (existingRisk) {
       if (!canAccessAssetForWrite(auth.session, existingRisk.asset)) {
         errors.push({
@@ -111,7 +124,6 @@ export async function POST(request: Request) {
       if (!hasPermission(auth.session.role, "aaef:signoff")) {
         if (
           (status === "CLOSED" && existingRisk.status !== "CLOSED") ||
-          (treatment === "ACCEPT") ||
           resL < existingRisk.residualLikelihood ||
           resI < existingRisk.residualImpact
         ) {

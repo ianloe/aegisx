@@ -3,7 +3,7 @@ import { z } from "zod";
 import { AutonomyLevel, LifecycleStage, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
-import { canAccessAssetForWrite } from "@/lib/rbac";
+import { assetReadScopeWhere, canAccessAssetForWrite } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
 import { evaluateStageGateReadiness } from "@/lib/governance/stage-gates";
 import { dispatchAlert } from "@/lib/governance/alerts";
@@ -16,7 +16,10 @@ export async function GET(request: Request) {
   const assetId = searchParams.get("assetId") || undefined;
 
   const requests = await prisma.stageGateRequest.findMany({
-    where: assetId ? { assetId } : undefined,
+    where: {
+      ...(assetId ? { assetId } : {}),
+      asset: assetReadScopeWhere(auth.session),
+    },
     include: {
       asset: { select: { id: true, assetCode: true, name: true, lifecycleStage: true, autonomyLevel: true } },
       requestedBy: { select: { id: true, name: true, email: true } },
