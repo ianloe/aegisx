@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Plus, Download, Upload, Search } from "lucide-react";
+import { Plus, Download, Upload, Search, Pencil } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -512,6 +512,7 @@ export function AssetRegisterClient({
                 <th className="py-2.5 px-4 font-medium">FRAME</th>
                 <th className="py-2.5 px-4 font-medium">AAEF Profile</th>
                 <th className="py-2.5 px-4 font-medium text-right">Risks</th>
+                {canWrite && <th className="py-2.5 px-4 font-medium text-right">Actions</th>}
               </tr>
             </thead>
             <tbody>
@@ -563,12 +564,23 @@ export function AssetRegisterClient({
                       )}
                     </td>
                     <td className="py-2.5 px-4 text-right tabular-nums">{a._count.risks}</td>
+                    {canWrite && (
+                      <td className="py-2.5 px-4 text-right">
+                        <Link
+                          href={`/assets/${a.id}?edit=1`}
+                          className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
+                        >
+                          <Pencil className="h-3 w-3" aria-hidden="true" />
+                          Edit
+                        </Link>
+                      </td>
+                    )}
                   </tr>
                 );
               })}
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-muted-foreground">
+                  <td colSpan={canWrite ? 10 : 9} className="py-8 text-center text-muted-foreground">
                     No AI assets match the selected filters.
                   </td>
                 </tr>

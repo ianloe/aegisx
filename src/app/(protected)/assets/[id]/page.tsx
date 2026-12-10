@@ -1,19 +1,28 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { RoleCode } from "@prisma/client";
+import { Pencil } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/auth/session";
-import { canAccessAssetForRead, hasPermission } from "@/lib/rbac";
+import { canAccessAssetForRead, canAccessAssetForWrite, hasPermission } from "@/lib/rbac";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatCurrency, formatDate, formatEnumLabel } from "@/lib/utils";
 import { AssetGatePanel } from "@/components/assets/AssetGatePanel";
+import { AssetEditPanel } from "@/components/assets/AssetEditPanel";
 
 export const dynamic = "force-dynamic";
 
-export default async function AssetDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+export default async function AssetDetailPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ edit?: string }>;
+}) {
+  const [{ id }, sp] = await Promise.all([params, searchParams]);
+  const isEditing = sp.edit === "1";
   const session = await requirePageSession();
   const role = session.role as RoleCode;
 
@@ -51,10 +60,28 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
 
   if (!asset || !canAccessAssetForRead(session, asset)) notFound();
 
-  const evidence = await prisma.evidence.findMany({
-    where: { entityType: "ASSET", entityId: asset.id },
-    orderBy: { createdAt: "desc" },
-  });
+  const canEdit = hasPermission(role, "assets:write") && canAccessAssetForWrite(session, asset);
+  const canEditRestrictedFields = role === "ADMIN" || role === "GOVERNANCE_OFFICE";
+
+  const [evidence, businessUnits, users] = await Promise.all([
+    prisma.evidence.findMany({
+      where: { entityType: "ASSET", entityId: asset.id },
+      orderBy: { createdAt: "desc" },
+    }),
+    canEdit
+      ? prisma.businessUnit.findMany({
+          select: { id: true, code: true, name: true, country: true },
+          orderBy: { name: "asc" },
+        })
+      : Promise.resolve([]),
+    canEdit
+      ? prisma.user.findMany({
+          where: { isActive: true },
+          select: { id: true, name: true },
+          orderBy: { name: "asc" },
+        })
+      : Promise.resolve([]),
+  ]);
 
   const latestFrame = asset.frameAssessments[0];
   const latestCompletedAppraisal = asset.aaefAppraisals.find((a) => a.status === "COMPLETED");
@@ -90,6 +117,14 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {canEdit && (
+            <Link href={isEditing ? `/assets/${asset.id}` : `/assets/${asset.id}?edit=1`}>
+              <Button type="button" variant="outline" size="sm">
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                {isEditing ? "Close Editor" : "Edit Asset"}
+              </Button>
+            </Link>
+          )}
           <Link href={`/frame?assetId=${asset.id}`}>
             <Button type="button" variant="outline" size="sm">
               Open FRAME Assessment
@@ -104,6 +139,34 @@ export default async function AssetDetailPage({ params }: { params: Promise<{ id
           )}
         </div>
       </div>
+
+      {canEdit && (
+        <AssetEditPanel
+          asset={{
+            id: asset.id,
+            assetCode: asset.assetCode,
+            name: asset.name,
+            description: asset.description,
+            assetType: asset.assetType,
+            businessUnitId: asset.businessUnitId,
+            country: asset.country,
+            ownerId: asset.ownerId,
+            overseerId: asset.overseerId,
+            escalationPath: asset.escalationPath,
+            lifecycleStage: asset.lifecycleStage,
+            autonomyLevel: asset.autonomyLevel,
+            dataSensitivity: asset.dataSensitivity,
+            jurisdictions: asset.jurisdictions,
+            sourcingType: asset.sourcingType,
+            vendorName: asset.vendorName,
+            isAgent: asset.isAgent,
+          }}
+          businessUnits={businessUnits}
+          users={users}
+          canEditRestrictedFields={canEditRestrictedFields}
+          initialOpen={isEditing}
+        />
+      )}
 
       {/* Metadata Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">

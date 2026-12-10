@@ -202,6 +202,75 @@ describe("Security Controls on API Routes", () => {
     expect(bypassGate.status).toBe(400);
   });
 
+  it("enforces distinct owner/overseer and allows Governance Office to update owner, BU, and sourcing", async () => {
+    mockSession.mockResolvedValue({
+      id: "u-gov",
+      email: "gov@example.org",
+      name: "Gov",
+      role: "GOVERNANCE_OFFICE",
+      businessUnitId: null,
+    });
+
+    mockPrisma.aIAsset.findUnique.mockResolvedValue({
+      id: "asset-1",
+      assetCode: "AI-001",
+      ownerId: "u-1",
+      overseerId: "u-2",
+      businessUnitId: "bu-sg",
+      lifecycleStage: "PILOT",
+      autonomyLevel: "ASSISTIVE",
+      sourcingType: "VENDOR",
+      vendorName: "Acme AI",
+      isAgent: false,
+      dataSensitivity: "INTERNAL",
+      rolesLastReviewedAt: null,
+    });
+
+    const sameOwnerOverseer = await patchAsset(
+      new Request("http://localhost/api/assets/asset-1", {
+        method: "PATCH",
+        body: JSON.stringify({ ownerId: "u-2" }),
+      }),
+      { params: Promise.resolve({ id: "asset-1" }) },
+    );
+    expect(sameOwnerOverseer.status).toBe(400);
+
+    mockPrisma.aIAsset.update.mockResolvedValue({
+      id: "asset-1",
+      assetCode: "AI-001",
+      ownerId: "u-3",
+      overseerId: "u-2",
+      businessUnitId: "bu-uk",
+      sourcingType: "IN_HOUSE",
+      vendorName: null,
+    });
+
+    const validUpdate = await patchAsset(
+      new Request("http://localhost/api/assets/asset-1", {
+        method: "PATCH",
+        body: JSON.stringify({
+          ownerId: "u-3",
+          businessUnitId: "bu-uk",
+          sourcingType: "IN_HOUSE",
+          vendorName: "ShouldBeCleared",
+        }),
+      }),
+      { params: Promise.resolve({ id: "asset-1" }) },
+    );
+    expect(validUpdate.status).toBe(200);
+    expect(mockPrisma.aIAsset.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "asset-1" },
+        data: expect.objectContaining({
+          ownerId: "u-3",
+          businessUnitId: "bu-uk",
+          sourcingType: "IN_HOUSE",
+          vendorName: null,
+        }),
+      }),
+    );
+  });
+
   it("enforces separation of duties and overrideReason on stage-gate approval", async () => {
     mockSession.mockResolvedValue({
       id: "u-gov",

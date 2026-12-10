@@ -62,7 +62,7 @@ const updateAssetSchema = z.object({
   name: z.string().min(2).optional(),
   description: z.string().min(4).optional(),
   assetType: z.nativeEnum(AssetType).optional(),
-  businessUnitId: z.string().optional(),
+  businessUnitId: z.string().min(1).optional(),
   country: z.string().min(2).optional(),
   ownerId: z.string().nullable().optional(),
   overseerId: z.string().nullable().optional(),
@@ -71,7 +71,7 @@ const updateAssetSchema = z.object({
   lifecycleStage: z.nativeEnum(LifecycleStage).optional(),
   autonomyLevel: z.nativeEnum(AutonomyLevel).optional(),
   dataSensitivity: z.nativeEnum(DataSensitivity).optional(),
-  jurisdictions: z.array(z.string()).optional(),
+  jurisdictions: z.array(z.string().min(1)).optional(),
   sourcingType: z.nativeEnum(SourcingType).optional(),
   vendorName: z.string().nullable().optional(),
   isAgent: z.boolean().optional(),
@@ -119,11 +119,36 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       { status: 403 },
     );
   }
+
+  const effectiveOwnerId = data.ownerId !== undefined ? data.ownerId : before.ownerId;
+  const effectiveOverseerId = data.overseerId !== undefined ? data.overseerId : before.overseerId;
+  if (effectiveOwnerId && effectiveOverseerId && effectiveOwnerId === effectiveOverseerId) {
+    return NextResponse.json(
+      { error: "The Accountable Owner and Human Overseer must be distinct individuals." },
+      { status: 400 },
+    );
+  }
+
+  const effectiveSourcingType = data.sourcingType ?? before.sourcingType;
+  const normalizedVendorName =
+    effectiveSourcingType === "VENDOR"
+      ? data.vendorName !== undefined
+        ? data.vendorName?.trim() || null
+        : before.vendorName
+      : null;
+
   const updated = await prisma.$transaction(async (tx) => {
     const asset = await tx.aIAsset.update({
       where: { id },
       data: {
         ...data,
+        ...(data.name !== undefined ? { name: data.name.trim() } : {}),
+        ...(data.description !== undefined ? { description: data.description.trim() } : {}),
+        ...(data.country !== undefined ? { country: data.country.trim() } : {}),
+        ...(data.escalationPath !== undefined
+          ? { escalationPath: data.escalationPath?.trim() || null }
+          : {}),
+        vendorName: normalizedVendorName,
         rolesLastReviewedAt:
           data.rolesLastReviewedAt !== undefined
             ? data.rolesLastReviewedAt
