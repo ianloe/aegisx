@@ -3,11 +3,15 @@ import type { NextRequest } from "next/server";
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
 
-function buildCsp(): string {
+function generateNonce(): string {
+  return btoa(crypto.randomUUID());
+}
+
+function buildCsp(nonce: string): string {
   const isProd = process.env.NODE_ENV === "production";
   const scriptSrc = isProd
-    ? `'self' 'unsafe-inline'`
-    : `'self' 'unsafe-inline' 'unsafe-eval'`;
+    ? `'self' 'nonce-${nonce}' 'strict-dynamic'`
+    : `'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval'`;
   return [
     "default-src 'self'",
     `script-src ${scriptSrc}`,
@@ -55,8 +59,15 @@ export function proxy(request: NextRequest) {
     }
   }
 
-  const csp = buildCsp();
-  const response = NextResponse.next();
+  const nonce = generateNonce();
+  const csp = buildCsp(nonce);
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("Content-Security-Policy", csp);
+
+  const response = NextResponse.next({
+    request: { headers: requestHeaders },
+  });
   response.headers.set("Content-Security-Policy", csp);
   return response;
 }

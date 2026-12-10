@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,25 @@ interface EditableAsset {
   isAgent: boolean;
 }
 
+function buildFormState(asset: EditableAsset) {
+  return {
+    name: asset.name,
+    description: asset.description,
+    assetType: asset.assetType,
+    businessUnitId: asset.businessUnitId,
+    country: asset.country,
+    jurisdictionsText: asset.jurisdictions.join(", "),
+    ownerId: asset.ownerId || "",
+    overseerId: asset.overseerId || "",
+    escalationPath: asset.escalationPath || "",
+    dataSensitivity: asset.dataSensitivity,
+    sourcingType: asset.sourcingType,
+    vendorName: asset.vendorName || "",
+    isAgent: asset.isAgent,
+    markRolesReviewed: false,
+  };
+}
+
 export function AssetEditPanel({
   asset,
   businessUnits,
@@ -54,62 +73,59 @@ export function AssetEditPanel({
   canEditRestrictedFields: boolean;
   initialOpen?: boolean;
 }) {
-  const router = useRouter();
-  const [open, setOpen] = useState(initialOpen);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const [form, setForm] = useState({
-    name: asset.name,
-    description: asset.description,
-    assetType: asset.assetType,
-    businessUnitId: asset.businessUnitId,
-    country: asset.country,
-    jurisdictionsText: asset.jurisdictions.join(", "),
-    ownerId: asset.ownerId || "",
-    overseerId: asset.overseerId || "",
-    escalationPath: asset.escalationPath || "",
-    dataSensitivity: asset.dataSensitivity,
-    sourcingType: asset.sourcingType,
-    vendorName: asset.vendorName || "",
-    isAgent: asset.isAgent,
-    markRolesReviewed: false,
-  });
+  return (
+    <div className="space-y-3">
+      {success && (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300">
+          {success}
+        </div>
+      )}
 
-  useEffect(() => {
-    setOpen(initialOpen);
-  }, [initialOpen]);
+      {initialOpen && (
+        <AssetEditForm
+          key={asset.id}
+          asset={asset}
+          businessUnits={businessUnits}
+          users={users}
+          assetTypes={assetTypes}
+          canEditRestrictedFields={canEditRestrictedFields}
+          onSuccess={(message) => setSuccess(message)}
+        />
+      )}
+    </div>
+  );
+}
 
-  useEffect(() => {
-    setForm({
-      name: asset.name,
-      description: asset.description,
-      assetType: asset.assetType,
-      businessUnitId: asset.businessUnitId,
-      country: asset.country,
-      jurisdictionsText: asset.jurisdictions.join(", "),
-      ownerId: asset.ownerId || "",
-      overseerId: asset.overseerId || "",
-      escalationPath: asset.escalationPath || "",
-      dataSensitivity: asset.dataSensitivity,
-      sourcingType: asset.sourcingType,
-      vendorName: asset.vendorName || "",
-      isAgent: asset.isAgent,
-      markRolesReviewed: false,
-    });
-  }, [asset]);
+function AssetEditForm({
+  asset,
+  businessUnits,
+  users,
+  assetTypes,
+  canEditRestrictedFields,
+  onSuccess,
+}: {
+  asset: EditableAsset;
+  businessUnits: BusinessUnitOption[];
+  users: UserOption[];
+  assetTypes: Array<{ code: string; label: string }>;
+  canEditRestrictedFields: boolean;
+  onSuccess: (message: string) => void;
+}) {
+  const router = useRouter();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [form, setForm] = useState(() => buildFormState(asset));
 
   function handleClose() {
     setError(null);
-    setOpen(false);
     router.replace(`/assets/${asset.id}`);
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    setSuccess(null);
 
     if (form.ownerId && form.overseerId && form.ownerId === form.overseerId) {
       setError("The Accountable Owner and Human Overseer must be distinct individuals.");
@@ -156,8 +172,7 @@ export function AssetEditPanel({
         setError(data.error || "Failed to update AI asset.");
         return;
       }
-      setSuccess(`Updated ${asset.assetCode} successfully.`);
-      setOpen(false);
+      onSuccess(`Updated ${asset.assetCode} successfully.`);
       router.replace(`/assets/${asset.id}`);
       router.refresh();
     } finally {
@@ -166,15 +181,7 @@ export function AssetEditPanel({
   }
 
   return (
-    <div className="space-y-3">
-      {success && (
-        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300">
-          {success}
-        </div>
-      )}
-
-      {open && (
-        <Card className="border-primary/40">
+    <Card className="border-primary/40">
           <CardHeader>
             <CardTitle>Edit AI Asset ({asset.assetCode})</CardTitle>
             <CardDescription>
@@ -379,7 +386,5 @@ export function AssetEditPanel({
             </form>
           </CardContent>
         </Card>
-      )}
-    </div>
   );
 }
