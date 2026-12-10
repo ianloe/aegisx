@@ -505,10 +505,17 @@ describe("Security Controls on API Routes", () => {
     const replay = verifyTotpCodeWithStep(secret, code, 1, now, first.step);
     expect(replay.valid).toBe(false);
 
-    const req = new Request("http://localhost/api/auth/login", {
-      headers: { "x-forwarded-for": "1.2.3.4, 198.51.100.22" },
-    });
-    expect(getClientIp(req)).toBeNull();
+    const prevTrustProxy = process.env.TRUST_PROXY;
+    delete process.env.TRUST_PROXY;
+    try {
+      const req = new Request("http://localhost/api/auth/login", {
+        headers: { "x-forwarded-for": "1.2.3.4, 198.51.100.22" },
+      });
+      expect(getClientIp(req)).toBeNull();
+    } finally {
+      if (prevTrustProxy === undefined) delete process.env.TRUST_PROXY;
+      else process.env.TRUST_PROXY = prevTrustProxy;
+    }
   });
 
   it("blocks Executive role from bulk CSV export", async () => {
