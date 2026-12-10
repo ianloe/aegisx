@@ -11,6 +11,8 @@ An evidence-based enterprise AI governance and agent appraisal web application o
 - **User Manual**: Available in-app at `/manual` and in [docs/USER_MANUAL.md](docs/USER_MANUAL.md).
 - **Online Training Portal & Facilitator Guides**: Interactive role-based labs, progress tracker, knowledge check quiz, and Trainer Guide Mode in-app at `/learn`, plus printable [Participant Workbook](docs/TRAINING_PARTICIPANT_WORKBOOK.md) and [Trainer Guide](docs/TRAINER_GUIDE.md).
 
+[![ianloe/aegisx, explained in a one-minute video](https://gitdiagram.com/api/video/file?username=ianloe&repo=aegisx&format=poster)](https://gitdiagram.com/ianloe/aegisx/video)
+
 ---
 
 ## Key Capabilities & Integrations
