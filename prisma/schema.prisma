@@ -42,15 +42,6 @@ enum SourcingType {
   VENDOR
 }
 
-enum AssetType {
-  COPILOT
-  MODEL
-  RAG_ASSISTANT
-  AUTONOMOUS_AGENT
-  VENDOR_FEATURE
-  OTHER
-}
-
 enum FrameDimension {
   FOCUS
   ROLES
@@ -277,7 +268,7 @@ model AIAsset {
   assetCode           String           @unique
   name                String
   description         String
-  assetType           AssetType        @default(COPILOT)
+  assetType           String           @default("COPILOT")
   businessUnitId      String
   businessUnit        BusinessUnit     @relation(fields: [businessUnitId], references: [id])
   country             String

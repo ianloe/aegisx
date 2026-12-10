@@ -5,6 +5,7 @@ import { requirePageSession } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/rbac";
 import { getSsoConfig } from "@/lib/auth/sso";
 import { AI_PROVIDER_CONFIG_KEY, AiProviderConfig, maskAiConfig } from "@/lib/ai/provider-client";
+import { ASSET_TYPES_CONFIG_KEY, getAssetTypes } from "@/lib/governance/asset-types";
 import { maskSecretValue } from "@/lib/security/url-guard";
 import { decryptSecret } from "@/lib/security/secret-crypto";
 import { AdminClient } from "@/components/admin/AdminClient";
@@ -18,7 +19,7 @@ export default async function AdminPage() {
     redirect("/");
   }
 
-  const [configs, criteria, profiles, users, roles, businessUnits, alertRules, telemetryKeys, assets] =
+  const [configs, criteria, profiles, users, roles, businessUnits, alertRules, telemetryKeys, assets, assetTypes, assetTypeUsage] =
     await Promise.all([
       prisma.governanceConfig.findMany({ orderBy: { key: "asc" } }),
       prisma.frameCriterion.findMany({ orderBy: { sortOrder: "asc" } }),
@@ -48,7 +49,15 @@ export default async function AdminPage() {
         select: { id: true, assetCode: true, name: true },
         orderBy: { assetCode: "asc" },
       }),
+      getAssetTypes(),
+      prisma.aIAsset.groupBy({ by: ["assetType"], _count: { _all: true } }),
     ]);
+
+  const assetTypeCountMap = new Map(assetTypeUsage.map((u) => [u.assetType, u._count._all]));
+  const initialAssetTypes = assetTypes.map((t) => ({
+    ...t,
+    assetCount: assetTypeCountMap.get(t.code) ?? 0,
+  }));
 
   const ssoConfig = getSsoConfig();
   const rawAiCfg = configs.find((c) => c.key === AI_PROVIDER_CONFIG_KEY)?.valueJson as
@@ -77,9 +86,10 @@ export default async function AdminPage() {
 
       <AdminClient
         initialConfigs={configs
-          .filter((c) => c.key !== AI_PROVIDER_CONFIG_KEY)
+          .filter((c) => c.key !== AI_PROVIDER_CONFIG_KEY && c.key !== ASSET_TYPES_CONFIG_KEY)
           .map((c) => ({ ...c, valueJson: c.valueJson as Record<string, unknown> }))}
         initialAiConfig={initialAiConfig}
+        initialAssetTypes={initialAssetTypes}
         initialCriteria={criteria.map((c) => ({ ...c, rubricJson: c.rubricJson as Record<string, string> }))}
         initialProfiles={profiles.map((p) => ({
           ...p,

@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import QRCode from "qrcode";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth/session";
+import { clearSessionCookie, getSession } from "@/lib/auth/session";
 import { writeAuditLog } from "@/lib/audit";
 import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from "@/lib/auth/mfa";
 import { generateWebAuthnChallenge, getRpInfo } from "@/lib/auth/passkey";
@@ -180,6 +180,7 @@ export async function POST(request: Request) {
         entityId: session.id,
       });
     });
+    await clearSessionCookie();
     return NextResponse.json({ changed: true });
   }
 

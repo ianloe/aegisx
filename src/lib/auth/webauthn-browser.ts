@@ -28,8 +28,17 @@ export function base64UrlToUint8Array(b64url: string): Uint8Array<ArrayBuffer> {
 }
 
 export async function signInWithPasskey(email?: string): Promise<{ ok: boolean; error?: string }> {
-  if (typeof window === "undefined" || !window.PublicKeyCredential) {
-    return { ok: false, error: "Passkeys are not supported in this browser." };
+  if (typeof window === "undefined") {
+    return { ok: false, error: "Passkeys are only available in a browser." };
+  }
+  if (!window.isSecureContext) {
+    return {
+      ok: false,
+      error: `Passkeys require HTTPS or http://localhost (current origin ${window.location.origin} is not a secure context).`,
+    };
+  }
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    return { ok: false, error: "Passkeys (WebAuthn) are not supported in this browser." };
   }
 
   const optRes = await fetch("/api/auth/passkey/options", {
@@ -83,8 +92,17 @@ export async function registerPasskey(
   deviceName: string,
   currentPassword: string,
 ): Promise<{ ok: boolean; error?: string }> {
-  if (typeof window === "undefined" || !window.PublicKeyCredential) {
-    return { ok: false, error: "Passkeys are not supported in this browser." };
+  if (typeof window === "undefined") {
+    return { ok: false, error: "Passkeys are only available in a browser." };
+  }
+  if (!window.isSecureContext) {
+    return {
+      ok: false,
+      error: `Passkeys require HTTPS or http://localhost (current origin ${window.location.origin} is not a secure context).`,
+    };
+  }
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    return { ok: false, error: "Passkeys (WebAuthn) are not supported in this browser." };
   }
 
   const optRes = await fetch("/api/auth/security", {

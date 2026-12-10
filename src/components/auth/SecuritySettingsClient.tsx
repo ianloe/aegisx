@@ -40,6 +40,10 @@ export function SecuritySettingsClient({ initialMfaEnabled, initialPasskeys }: P
 
   async function refreshSecurity() {
     const res = await fetch("/api/auth/security");
+    if (res.status === 401) {
+      window.location.assign("/login");
+      return;
+    }
     if (res.ok) {
       const data = await res.json();
       setMfaEnabled(Boolean(data.mfaEnabled));
@@ -292,11 +296,26 @@ export function SecuritySettingsClient({ initialMfaEnabled, initialPasskeys }: P
                       size="sm"
                       variant="ghost"
                       onClick={async () => {
-                        await fetch(`/api/auth/security?id=${encodeURIComponent(pk.id)}`, {
-                          method: "DELETE",
-                        });
-                        setStatusMsg(`Removed passkey "${pk.deviceName}".`);
-                        await refreshSecurity();
+                        setStatusMsg(null);
+                        setErrorMsg(null);
+                        try {
+                          const res = await fetch(`/api/auth/security?id=${encodeURIComponent(pk.id)}`, {
+                            method: "DELETE",
+                          });
+                          if (res.status === 401) {
+                            window.location.assign("/login");
+                            return;
+                          }
+                          if (!res.ok) {
+                            const data = await res.json().catch(() => null);
+                            setErrorMsg(data?.error || "Failed to remove passkey.");
+                            return;
+                          }
+                          setStatusMsg(`Removed passkey "${pk.deviceName}".`);
+                          await refreshSecurity();
+                        } catch {
+                          setErrorMsg("Network error while removing passkey.");
+                        }
                       }}
                     >
                       <Trash2 className="h-3.5 w-3.5 text-red-600" />
@@ -344,7 +363,8 @@ export function SecuritySettingsClient({ initialMfaEnabled, initialPasskeys }: P
                 setCurrentPwd("");
                 setNewPwd("");
                 setConfirmPwd("");
-                setStatusMsg("Password updated. Please sign in again with your new password.");
+                setStatusMsg("Password updated. Redirecting to sign in...");
+                window.location.assign("/login");
               } else {
                 setErrorMsg(data.error || "Failed to update password.");
               }

@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  AssetType,
   AutonomyLevel,
   DataSensitivity,
   LifecycleStage,
@@ -61,7 +60,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 const updateAssetSchema = z.object({
   name: z.string().min(2).optional(),
   description: z.string().min(4).optional(),
-  assetType: z.nativeEnum(AssetType).optional(),
+  assetType: z.string().trim().min(2).max(64).optional(),
   businessUnitId: z.string().min(1).optional(),
   country: z.string().min(2).optional(),
   ownerId: z.string().nullable().optional(),

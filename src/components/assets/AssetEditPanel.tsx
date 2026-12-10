@@ -43,12 +43,14 @@ export function AssetEditPanel({
   asset,
   businessUnits,
   users,
+  assetTypes,
   canEditRestrictedFields,
   initialOpen = false,
 }: {
   asset: EditableAsset;
   businessUnits: BusinessUnitOption[];
   users: UserOption[];
+  assetTypes: Array<{ code: string; label: string }>;
   canEditRestrictedFields: boolean;
   initialOpen?: boolean;
 }) {
@@ -210,12 +212,11 @@ export function AssetEditPanel({
                     value={form.assetType}
                     onChange={(e) => setForm({ ...form, assetType: e.target.value })}
                   >
-                    <option value="COPILOT">Copilot</option>
-                    <option value="MODEL">Model</option>
-                    <option value="RAG_ASSISTANT">RAG Assistant</option>
-                    <option value="AUTONOMOUS_AGENT">Autonomous Agent</option>
-                    <option value="VENDOR_FEATURE">Vendor Feature</option>
-                    <option value="OTHER">Other</option>
+                    {assetTypes.map((t) => (
+                      <option key={t.code} value={t.code}>
+                        {t.label}
+                      </option>
+                    ))}
                   </Select>
                 </div>
                 <div>

@@ -2,6 +2,7 @@ import { RoleCode } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/auth/session";
 import { canAccessAssetForRead, hasPermission } from "@/lib/rbac";
+import { getAssetTypes } from "@/lib/governance/asset-types";
 import { AssetRegisterClient } from "@/components/assets/AssetRegisterClient";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +11,7 @@ export default async function AssetsPage() {
   const session = await requirePageSession();
   const canWrite = hasPermission(session.role as RoleCode, "assets:write");
 
-  const [assets, businessUnits, users] = await Promise.all([
+  const [assets, businessUnits, users, assetTypes] = await Promise.all([
     prisma.aIAsset.findMany({
       include: {
         businessUnit: { select: { id: true, code: true, name: true, country: true } },
@@ -33,6 +34,7 @@ export default async function AssetsPage() {
       select: { id: true, name: true },
       orderBy: { name: "asc" },
     }),
+    getAssetTypes(),
   ]);
 
   return (
@@ -40,6 +42,7 @@ export default async function AssetsPage() {
       initialAssets={assets.filter((a) => canAccessAssetForRead(session, a))}
       businessUnits={businessUnits}
       users={users}
+      assetTypes={assetTypes}
       canWrite={canWrite}
     />
   );

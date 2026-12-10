@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { formatCurrency, formatDate, formatEnumLabel } from "@/lib/utils";
 import { AssetGatePanel } from "@/components/assets/AssetGatePanel";
 import { AssetEditPanel } from "@/components/assets/AssetEditPanel";
+import { getAssetTypes } from "@/lib/governance/asset-types";
 
 export const dynamic = "force-dynamic";
 
@@ -63,7 +64,7 @@ export default async function AssetDetailPage({
   const canEdit = hasPermission(role, "assets:write") && canAccessAssetForWrite(session, asset);
   const canEditRestrictedFields = role === "ADMIN" || role === "GOVERNANCE_OFFICE";
 
-  const [evidence, businessUnits, users] = await Promise.all([
+  const [evidence, businessUnits, users, assetTypes] = await Promise.all([
     prisma.evidence.findMany({
       where: { entityType: "ASSET", entityId: asset.id },
       orderBy: { createdAt: "desc" },
@@ -81,6 +82,7 @@ export default async function AssetDetailPage({
           orderBy: { name: "asc" },
         })
       : Promise.resolve([]),
+    canEdit ? getAssetTypes() : Promise.resolve([]),
   ]);
 
   const latestFrame = asset.frameAssessments[0];
@@ -163,6 +165,7 @@ export default async function AssetDetailPage({
           }}
           businessUnits={businessUnits}
           users={users}
+          assetTypes={assetTypes}
           canEditRestrictedFields={canEditRestrictedFields}
           initialOpen={isEditing}
         />

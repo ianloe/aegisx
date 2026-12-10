@@ -42,11 +42,13 @@ export function AssetRegisterClient({
   initialAssets,
   businessUnits,
   users,
+  assetTypes,
   canWrite,
 }: {
   initialAssets: AssetItem[];
   businessUnits: OptionItem[];
   users: OptionItem[];
+  assetTypes: Array<{ code: string; label: string }>;
   canWrite: boolean;
 }) {
   const router = useRouter();
@@ -68,7 +70,7 @@ export function AssetRegisterClient({
   const [form, setForm] = useState({
     name: "",
     description: "",
-    assetType: "COPILOT",
+    assetType: assetTypes[0]?.code || "COPILOT",
     businessUnitId: businessUnits[0]?.id || "",
     country: businessUnits[0]?.country || "Singapore",
     ownerId: users[0]?.id || "",
@@ -251,12 +253,11 @@ export function AssetRegisterClient({
                 <div>
                   <label className="text-xs font-medium block mb-1">Asset Type</label>
                   <Select value={form.assetType} onChange={(e) => setForm({ ...form, assetType: e.target.value })}>
-                    <option value="COPILOT">Copilot</option>
-                    <option value="MODEL">Model</option>
-                    <option value="RAG_ASSISTANT">RAG Assistant</option>
-                    <option value="AUTONOMOUS_AGENT">Autonomous Agent</option>
-                    <option value="VENDOR_FEATURE">Vendor Feature</option>
-                    <option value="OTHER">Other</option>
+                    {assetTypes.map((t) => (
+                      <option key={t.code} value={t.code}>
+                        {t.label}
+                      </option>
+                    ))}
                   </Select>
                 </div>
                 <div>

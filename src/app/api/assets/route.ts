@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  AssetType,
   AutonomyLevel,
   DataSensitivity,
   LifecycleStage,
@@ -69,7 +68,7 @@ const createAssetSchema = z.object({
   assetCode: z.string().min(2).optional(),
   name: z.string().min(2),
   description: z.string().min(4),
-  assetType: z.nativeEnum(AssetType),
+  assetType: z.string().trim().min(2).max(64),
   businessUnitId: z.string().min(1),
   country: z.string().min(2),
   ownerId: z.string().nullable().optional(),

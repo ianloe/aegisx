@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  AssetType,
   AutonomyLevel,
   DataSensitivity,
   DiscoveryStatus,
@@ -129,7 +128,7 @@ export async function PATCH(request: Request) {
         description: `Promoted from Shadow AI discovery (${existing.source} traffic to ${existing.domain}; ${existing.requestCount} requests observed for ${buName}).`,
         businessUnitId: buRecord.id,
         country: "Singapore",
-        assetType: AssetType.VENDOR_FEATURE,
+        assetType: "VENDOR_FEATURE",
         sourcingType: SourcingType.VENDOR,
         autonomyLevel: AutonomyLevel.ASSISTIVE,
         dataSensitivity: DataSensitivity.INTERNAL,

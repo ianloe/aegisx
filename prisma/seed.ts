@@ -1,10 +1,19 @@
-import { PrismaClient, RoleCode, LifecycleStage, AutonomyLevel, DataSensitivity, SourcingType, AssetType, FrameDimension, MetricClassification, AuthorityDecisionType, AppraisalCycleType, AppraisalStatus, AaefDimension, Trajectory, ProfileCode, Severity, RiskCategory, RiskTreatment, RiskStatus, ControlEffectiveness, MappingCoverage, IncidentStatus, CostCategory, BenefitCategory, ValueConfidence, Currency, ActionStatus, EvidenceType } from "@prisma/client";
+import { PrismaClient, RoleCode, LifecycleStage, AutonomyLevel, DataSensitivity, SourcingType, FrameDimension, MetricClassification, AuthorityDecisionType, AppraisalCycleType, AppraisalStatus, AaefDimension, Trajectory, ProfileCode, Severity, RiskCategory, RiskTreatment, RiskStatus, ControlEffectiveness, MappingCoverage, IncidentStatus, CostCategory, BenefitCategory, ValueConfidence, Currency, ActionStatus, EvidenceType } from "@prisma/client";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { hashPassword } from "../src/lib/auth/password";
 
 const prisma = new PrismaClient();
+
+const AssetType = {
+  COPILOT: "COPILOT",
+  MODEL: "MODEL",
+  RAG_ASSISTANT: "RAG_ASSISTANT",
+  AUTONOMOUS_AGENT: "AUTONOMOUS_AGENT",
+  VENDOR_FEATURE: "VENDOR_FEATURE",
+  OTHER: "OTHER",
+} as const;
 
 function loadJson<T>(filename: string): T {
   const filePath = path.join(process.cwd(), "prisma", "seed-data", filename);

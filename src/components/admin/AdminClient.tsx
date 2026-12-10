@@ -104,6 +104,12 @@ interface MaskedAiConfigProp {
   temperature: number;
 }
 
+interface AssetTypeRow {
+  code: string;
+  label: string;
+  assetCount: number;
+}
+
 function getRoleTierLabel(code: string): "Administrator" | "Editor" | "Viewer" {
   if (code === "ADMIN") return "Administrator";
   if (code === "EXECUTIVE" || code === "AUDITOR") return "Viewer";
@@ -122,6 +128,7 @@ export function AdminClient({
   assets,
   ssoConfig,
   initialAiConfig,
+  initialAssetTypes,
   canEdit,
 }: {
   initialConfigs: ConfigRow[];
@@ -135,9 +142,13 @@ export function AdminClient({
   assets: SimpleAssetRow[];
   ssoConfig: SsoStatusInfo;
   initialAiConfig: MaskedAiConfigProp;
+  initialAssetTypes: AssetTypeRow[];
   canEdit: boolean;
 }) {
-  const [tab, setTab] = useState<"params" | "business-units" | "frame" | "aaef" | "users" | "integrations" | "ai-insights">("params");
+  const [tab, setTab] = useState<"params" | "business-units" | "asset-types" | "frame" | "aaef" | "users" | "integrations" | "ai-insights">("params");
+  const [assetTypeList, setAssetTypeList] = useState<AssetTypeRow[]>(initialAssetTypes);
+  const [newAssetTypeCode, setNewAssetTypeCode] = useState("");
+  const [newAssetTypeLabel, setNewAssetTypeLabel] = useState("");
   const [aiEnabled, setAiEnabled] = useState(initialAiConfig.enabled);
   const [aiProvider, setAiProvider] = useState(initialAiConfig.provider);
   const [aiModel, setAiModel] = useState(initialAiConfig.model);
@@ -372,6 +383,7 @@ export function AdminClient({
         {[
           { id: "params", label: "Parameters & Appetite" },
           { id: "business-units", label: "Business Units" },
+          { id: "asset-types", label: "Asset Types" },
           { id: "frame", label: "FRAME Criteria & Rubrics" },
           { id: "aaef", label: "AAEF Profile Rules" },
           { id: "users", label: "Users & Roles" },
@@ -585,6 +597,156 @@ export function AdminClient({
                       </tr>
                     );
                   })}
+                </tbody>
+              </table>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {tab === "asset-types" && (
+        <div className="space-y-6">
+          {canEdit && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Add AI Asset Type</CardTitle>
+                <CardDescription>
+                  Create custom AI asset categories shown in the AI Asset Register dropdown and CSV import.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <form
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setStatusMsg(null);
+                    setErrorMsg(null);
+                    const res = await fetch("/api/admin/asset-types", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ code: newAssetTypeCode, label: newAssetTypeLabel }),
+                    });
+                    const data = await res.json();
+                    if (res.ok) {
+                      setAssetTypeList((prev) => [...prev, data.assetType]);
+                      setNewAssetTypeCode("");
+                      setNewAssetTypeLabel("");
+                      setStatusMsg(`Added asset type "${data.assetType.label}" (${data.assetType.code}).`);
+                    } else {
+                      setErrorMsg(data.error || "Failed to add asset type.");
+                    }
+                  }}
+                >
+                  <Input
+                    required
+                    placeholder="Code (e.g. VOICE_AGENT)"
+                    value={newAssetTypeCode}
+                    onChange={(e) => setNewAssetTypeCode(e.target.value)}
+                  />
+                  <Input
+                    required
+                    placeholder="Display Label (e.g. Voice Agent)"
+                    value={newAssetTypeLabel}
+                    onChange={(e) => setNewAssetTypeLabel(e.target.value)}
+                  />
+                  <Button type="submit">Add Asset Type</Button>
+                </form>
+              </CardContent>
+            </Card>
+          )}
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Configured AI Asset Types</CardTitle>
+              <CardDescription>
+                Rename display labels or remove unused types. Types linked to existing AI assets cannot be removed.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-0 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border text-muted-foreground">
+                    <th className="py-2.5 px-4 font-medium">Code</th>
+                    <th className="py-2.5 px-4 font-medium">Display Label</th>
+                    <th className="py-2.5 px-4 font-medium">Linked Assets</th>
+                    {canEdit && <th className="py-2.5 px-4 font-medium">Actions</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {assetTypeList.map((at) => (
+                    <tr key={at.code}>
+                      <td className="py-2 px-4 font-mono font-semibold">{at.code}</td>
+                      <td className="py-2 px-4">
+                        {canEdit ? (
+                          <Input
+                            value={at.label}
+                            onChange={(e) =>
+                              setAssetTypeList((prev) =>
+                                prev.map((row) => (row.code === at.code ? { ...row, label: e.target.value } : row)),
+                              )
+                            }
+                            className="h-7 text-xs min-w-[200px]"
+                          />
+                        ) : (
+                          at.label
+                        )}
+                      </td>
+                      <td className="py-2 px-4">
+                        <Badge variant={at.assetCount > 0 ? "info" : "secondary"}>{at.assetCount}</Badge>
+                      </td>
+                      {canEdit && (
+                        <td className="py-2 px-4">
+                          <div className="flex items-center gap-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={async () => {
+                                setStatusMsg(null);
+                                setErrorMsg(null);
+                                const res = await fetch("/api/admin/asset-types", {
+                                  method: "PATCH",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({ code: at.code, label: at.label }),
+                                });
+                                const data = await res.json();
+                                if (res.ok) {
+                                  setStatusMsg(`Updated asset type "${at.code}" to "${data.assetType.label}".`);
+                                } else {
+                                  setErrorMsg(data.error || "Failed to update asset type.");
+                                }
+                              }}
+                            >
+                              Save
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="danger"
+                              disabled={at.assetCount > 0}
+                              onClick={async () => {
+                                setStatusMsg(null);
+                                setErrorMsg(null);
+                                const res = await fetch(
+                                  `/api/admin/asset-types?code=${encodeURIComponent(at.code)}`,
+                                  { method: "DELETE" },
+                                );
+                                const data = await res.json();
+                                if (res.ok) {
+                                  setAssetTypeList((prev) => prev.filter((row) => row.code !== at.code));
+                                  setStatusMsg(`Removed asset type "${at.code}".`);
+                                } else {
+                                  setErrorMsg(data.error || "Failed to remove asset type.");
+                                }
+                              }}
+                            >
+                              Remove
+                            </Button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </CardContent>

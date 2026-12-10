@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import {
-  AssetType,
   AutonomyLevel,
   DataSensitivity,
   LifecycleStage,
@@ -11,8 +10,8 @@ import { requireApiSession } from "@/lib/auth/session";
 import { canAccessAssetForWrite } from "@/lib/rbac";
 import { parseCsv } from "@/lib/csv";
 import { writeAuditLog } from "@/lib/audit";
+import { getAssetTypes } from "@/lib/governance/asset-types";
 
-const VALID_TYPES = new Set(Object.values(AssetType));
 const VALID_LIFECYCLE = new Set(Object.values(LifecycleStage));
 const VALID_AUTONOMY = new Set(Object.values(AutonomyLevel));
 const VALID_SENSITIVITY = new Set(Object.values(DataSensitivity));
@@ -47,11 +46,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "CSV import is limited to 5,000 rows per request." }, { status: 400 });
   }
 
-  const [businessUnits, users, existingAssets] = await Promise.all([
+  const [businessUnits, users, existingAssets, configuredAssetTypes] = await Promise.all([
     prisma.businessUnit.findMany(),
     prisma.user.findMany({ select: { id: true, email: true } }),
     prisma.aIAsset.findMany(),
+    getAssetTypes(),
   ]);
+  const VALID_TYPES = new Set(configuredAssetTypes.map((t) => t.code));
   const buByCode = new Map(businessUnits.map((b) => [b.code.toUpperCase(), b]));
   const userByEmail = new Map(users.map((u) => [u.email.toLowerCase(), u.id]));
   const existingByCode = new Map(existingAssets.map((a) => [a.assetCode, a]));
@@ -61,7 +62,7 @@ export async function POST(request: Request) {
     assetCode: string;
     name: string;
     description: string;
-    assetType: AssetType;
+    assetType: string;
     businessUnitId: string;
     country: string;
     ownerId: string | null;
@@ -170,7 +171,7 @@ export async function POST(request: Request) {
       }
     }
 
-    const assetType = (r.assetType?.trim().toUpperCase() || existing?.assetType || "COPILOT") as AssetType;
+    const assetType = r.assetType?.trim().toUpperCase() || existing?.assetType || "COPILOT";
     const lifecycleStage = existing
       ? existing.lifecycleStage
       : auth.session.role === "ADMIN" || auth.session.role === "GOVERNANCE_OFFICE"
