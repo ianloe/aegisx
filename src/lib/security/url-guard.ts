@@ -20,46 +20,142 @@ function isPrivateOrReservedIpv4(ip: string): boolean {
   return false;
 }
 
-function parseIpv4MappedIpv6(bare: string): string | null {
-  if (!bare.startsWith("::ffff:")) return null;
-  const rest = bare.slice(7);
-  if (net.isIP(rest) === 4) return rest;
-  const hexParts = rest.split(":");
-  if (hexParts.length === 2 && hexParts.every((p) => /^[0-9a-f]{1,4}$/i.test(p))) {
-    const hi = parseInt(hexParts[0], 16);
-    const lo = parseInt(hexParts[1], 16);
-    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+function parseIpv6Hextets(raw: string): number[] | null {
+  const bare = raw.replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
+  if (net.isIP(bare) !== 6) return null;
+
+  const doubleColonParts = bare.split("::");
+  if (doubleColonParts.length > 2) return null;
+
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const tokens = side.split(":");
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (i === tokens.length - 1 && tok.includes(".")) {
+        if (net.isIP(tok) !== 4) return null;
+        const octets = tok.split(".").map(Number);
+        out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  const left = parseSide(doubleColonParts[0]);
+  if (!left) return null;
+
+  if (doubleColonParts.length === 1) {
+    return left.length === 8 ? left : null;
   }
-  return null;
+
+  const right = parseSide(doubleColonParts[1]);
+  if (!right) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
 }
 
-function isCloudMetadataIp(ip: string): boolean {
-  const bare = ip.replace(/^\[|\]$/g, "").toLowerCase();
-  if (bare === "169.254.169.254" || bare.startsWith("169.254.")) return true;
-  if (bare === "fd00:ec2::254") return true; // AWS IPv6 IMDS
-  const mappedV4 = parseIpv4MappedIpv6(bare);
-  if (mappedV4) {
-    return isCloudMetadataIp(mappedV4);
-  }
-  return false;
+function hextetsToIpv4(hi: number, lo: number): string {
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
 }
 
-function isPrivateOrReservedIp(ip: string): boolean {
-  const bare = ip.replace(/^\[|\]$/g, "").toLowerCase();
+function extractEmbeddedIpv4s(h: number[]): string[] {
+  const embedded: string[] = [];
+  const zeros0to3 = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0;
+  const zeros0to4 = zeros0to3 && h[4] === 0;
+
+  // IPv4-mapped ::ffff:0:0/96
+  if (zeros0to4 && h[5] === 0xffff) {
+    embedded.push(hextetsToIpv4(h[6], h[7]));
+  }
+  // IPv4-translated ::ffff:0:0:0/96
+  if (zeros0to3 && h[4] === 0xffff && h[5] === 0) {
+    embedded.push(hextetsToIpv4(h[6], h[7]));
+  }
+  // IPv4-compatible ::/96 (excluding :: and ::1)
+  if (zeros0to4 && h[5] === 0 && !(h[6] === 0 && (h[7] === 0 || h[7] === 1))) {
+    embedded.push(hextetsToIpv4(h[6], h[7]));
+  }
+  // NAT64 well-known 64:ff9b::/96
+  if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) {
+    embedded.push(hextetsToIpv4(h[6], h[7]));
+  }
+  // NAT64 local-use 64:ff9b:1::/48
+  if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0x0001) {
+    embedded.push(hextetsToIpv4(h[6], h[7]));
+  }
+  // 6to4 2002::/16
+  if (h[0] === 0x2002) {
+    embedded.push(hextetsToIpv4(h[1], h[2]));
+  }
+  // Teredo 2001::/32 (server IPv4 in h[2..3], inverted client IPv4 in h[6..7])
+  if (h[0] === 0x2001 && h[1] === 0x0000) {
+    embedded.push(hextetsToIpv4(h[2], h[3]));
+    embedded.push(hextetsToIpv4(h[6] ^ 0xffff, h[7] ^ 0xffff));
+  }
+  // ISATAP (u/g bits masked, 0x5efe in h[5])
+  if ((h[4] & 0xfcff) === 0x0000 && h[5] === 0x5efe) {
+    embedded.push(hextetsToIpv4(h[6], h[7]));
+  }
+
+  return embedded;
+}
+
+export function isCloudMetadataIp(ip: string): boolean {
+  const bare = ip.replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
+  if (net.isIP(bare) === 4) {
+    return bare === "169.254.169.254" || bare.startsWith("169.254.");
+  }
+  const h = parseIpv6Hextets(bare);
+  if (!h) return false;
+  // AWS IPv6 IMDS fd00:ec2::254
+  if (
+    h[0] === 0xfd00 &&
+    h[1] === 0x0ec2 &&
+    h[2] === 0 &&
+    h[3] === 0 &&
+    h[4] === 0 &&
+    h[5] === 0 &&
+    h[6] === 0 &&
+    h[7] === 0x0254
+  ) {
+    return true;
+  }
+  return extractEmbeddedIpv4s(h).some((v4) => isCloudMetadataIp(v4));
+}
+
+export function isPrivateOrReservedIp(ip: string): boolean {
+  const bare = ip.replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
   const version = net.isIP(bare);
   if (version === 4) {
     return isPrivateOrReservedIpv4(bare);
   }
   if (version === 6) {
-    if (bare === "::1" || bare === "::" || bare === "0:0:0:0:0:0:0:1" || bare === "0:0:0:0:0:0:0:0") {
+    const h = parseIpv6Hextets(bare);
+    if (!h) return true;
+    const isAllZeroExceptLast =
+      h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0 && h[6] === 0;
+    // ::/128 (unspecified) and ::1/128 (loopback)
+    if (isAllZeroExceptLast && (h[7] === 0 || h[7] === 1)) {
       return true;
     }
-    const mappedV4 = parseIpv4MappedIpv6(bare);
-    if (mappedV4) {
-      return isPrivateOrReservedIpv4(mappedV4);
+    // 100::/64 (discard-only RFC 6666)
+    if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) {
+      return true;
     }
-    // Link-local fe80::/10, Unique local fc00::/7 (fc00..fdff), Multicast ff00::/8
-    if (/^(fe[89ab]|fc|fd|ff)/i.test(bare)) {
+    // 2001:db8::/32 (documentation RFC 3849)
+    if (h[0] === 0x2001 && h[1] === 0x0db8) {
+      return true;
+    }
+    // Link-local fe80::/10, Unique local fc00::/7, Multicast ff00::/8
+    if ((h[0] & 0xffc0) === 0xfe80 || (h[0] & 0xfe00) === 0xfc00 || (h[0] & 0xff00) === 0xff00) {
+      return true;
+    }
+    if (extractEmbeddedIpv4s(h).some((v4) => isPrivateOrReservedIpv4(v4))) {
       return true;
     }
     return false;
@@ -166,8 +262,9 @@ export async function safePinnedFetch(
     headers?: Record<string, string>;
     body?: string;
     timeoutMs?: number;
+    maxResponseBytes?: number;
   } = {},
-  options: { allowPrivateNetwork?: boolean } = {},
+  options: { allowPrivateNetwork?: boolean; maxResponseBytes?: number } = {},
 ): Promise<{ ok: boolean; status: number; text: string }> {
   const check = await validateSafeOutboundUrl(rawUrl, options);
   if (!check.valid || !check.url || !check.pinnedAddress) {
@@ -180,8 +277,10 @@ export async function safePinnedFetch(
   const isHttps = targetUrl.protocol === "https:";
   const transport = isHttps ? https : http;
   const port = targetUrl.port ? Number(targetUrl.port) : isHttps ? 443 : 80;
+  const maxResponseBytes = options.maxResponseBytes ?? init.maxResponseBytes ?? 2 * 1024 * 1024;
 
   return new Promise((resolve, reject) => {
+    let settled = false;
     const req = transport.request(
       {
         hostname: targetUrl.hostname,
@@ -198,12 +297,28 @@ export async function safePinnedFetch(
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400) {
           res.resume();
+          settled = true;
           resolve({ ok: false, status, text: "Redirects are disabled for outbound requests." });
           return;
         }
         const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        let totalBytes = 0;
+        res.on("data", (chunk: Buffer) => {
+          if (settled) return;
+          totalBytes += chunk.byteLength;
+          if (totalBytes > maxResponseBytes) {
+            settled = true;
+            const err = new Error(`Outbound response exceeded maximum size of ${maxResponseBytes} bytes.`);
+            res.destroy();
+            req.destroy();
+            reject(err);
+            return;
+          }
+          chunks.push(chunk);
+        });
         res.on("end", () => {
+          if (settled) return;
+          settled = true;
           const text = Buffer.concat(chunks).toString("utf8");
           resolve({ ok: status >= 200 && status < 300, status, text });
         });
@@ -214,7 +329,11 @@ export async function safePinnedFetch(
     req.setTimeout(timeoutMs, () => {
       req.destroy(new Error(`Outbound request timed out after ${timeoutMs}ms.`));
     });
-    req.on("error", reject);
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
     if (init.body !== undefined) {
       req.write(init.body);
     }
