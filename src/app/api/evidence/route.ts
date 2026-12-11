@@ -81,6 +81,14 @@ export async function POST(request: Request) {
   const auth = await requireApiSession("evidence:write");
   if (auth.error) return auth.error;
 
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader) {
+    const declaredBytes = Number(contentLengthHeader);
+    if (Number.isFinite(declaredBytes) && declaredBytes > MAX_MULTIPART_BODY_BYTES) {
+      return NextResponse.json({ error: "Request body exceeds maximum upload size of 15 MB." }, { status: 413 });
+    }
+  }
+
   const contentType = request.headers.get("content-type") || "";
   let rawBody: Uint8Array;
   try {
@@ -94,7 +102,12 @@ export async function POST(request: Request) {
   const boundedRequest = new Response(Buffer.from(rawBody), { headers: request.headers });
 
   if (contentType.includes("multipart/form-data")) {
-    const formData = await boundedRequest.formData();
+    let formData: FormData;
+    try {
+      formData = await boundedRequest.formData();
+    } catch {
+      return NextResponse.json({ error: "Malformed multipart form-data body." }, { status: 400 });
+    }
     const title = String(formData.get("title") || "").trim();
     const entityType = String(formData.get("entityType") || "ASSET").trim();
     const entityId = String(formData.get("entityId") || "").trim();
@@ -104,7 +117,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Title, target record, and file are required." }, { status: 400 });
     }
     if (file.size > MAX_FILE_BYTES) {
-      return NextResponse.json({ error: "File exceeds maximum size of 15 MB." }, { status: 400 });
+      return NextResponse.json({ error: "File exceeds maximum size of 15 MB." }, { status: 413 });
     }
     if (auth.session.role === "ASSET_OWNER") {
       const targetAsset = await resolveEvidenceAsset(entityType, entityId);
@@ -148,7 +161,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ evidence: created }, { status: 201 });
   }
 
-  const body = await boundedRequest.json();
+  let body: Record<string, unknown>;
+  try {
+    const parsedJson = await boundedRequest.json();
+    if (!parsedJson || typeof parsedJson !== "object" || Array.isArray(parsedJson)) {
+      return NextResponse.json({ error: "Malformed JSON body." }, { status: 400 });
+    }
+    body = parsedJson as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: "Malformed JSON body." }, { status: 400 });
+  }
   const title = String(body.title || "").trim();
   const url = String(body.url || "").trim();
   const entityType = String(body.entityType || "ASSET").trim();

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
+const EVIDENCE_MAX_BODY_BYTES = 16 * 1024 * 1024;
 
 function generateNonce(): string {
   return btoa(crypto.randomUUID());
@@ -55,6 +56,16 @@ export function proxy(request: NextRequest) {
         }
       } catch {
         return NextResponse.json({ error: "Invalid Origin header." }, { status: 403 });
+      }
+    }
+
+    if (request.nextUrl.pathname === "/api/evidence") {
+      const contentLength = Number(request.headers.get("content-length") || "0");
+      if (Number.isFinite(contentLength) && contentLength > EVIDENCE_MAX_BODY_BYTES) {
+        return NextResponse.json(
+          { error: "Request body exceeds maximum upload size of 15 MB." },
+          { status: 413 },
+        );
       }
     }
   }
