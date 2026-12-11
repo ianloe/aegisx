@@ -662,6 +662,17 @@ model AuditLogEntry {
   @@index([createdAt])
 }
 
+model AuditAnchorCheckpoint {
+  id          String   @id @default(cuid())
+  anchorCount Int
+  entryId     String
+  entryHash   String
+  anchoredAt  DateTime @default(now())
+
+  @@index([anchoredAt])
+  @@index([anchorCount])
+}
+
 enum StageGateStatus {
   PENDING
   APPROVED

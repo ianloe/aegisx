@@ -140,9 +140,16 @@ export interface AuditAnchorRecord {
   createdAt: string;
 }
 
+let consecutiveAnchorFailures = 0;
+
+export function resetAnchorFailureCountForTests() {
+  consecutiveAnchorFailures = 0;
+}
+
 /**
  * Periodically anchors the latest audit entry ID and hash to an external sink
- * (append-only anchor log file and/or external HTTP collector).
+ * (append-only anchor log file and/or external HTTP collector), skipping when
+ * the latest hash has not changed.
  */
 export async function anchorLatestAuditEntry(
   db: PrismaClient,
@@ -158,6 +165,24 @@ export async function anchorLatestAuditEntry(
   });
   if (!latest || !latest.entryHash) return null;
 
+  const checkpointModel = (db as unknown as {
+    auditAnchorCheckpoint?: {
+      findFirst: (args: unknown) => Promise<{ anchorCount: number; entryId: string; entryHash: string } | null>;
+      create: (args: unknown) => Promise<unknown>;
+    };
+  }).auditAnchorCheckpoint;
+
+  const lastCheckpoint = checkpointModel
+    ? await checkpointModel.findFirst({
+        orderBy: { anchorCount: "desc" },
+        select: { anchorCount: true, entryId: true, entryHash: true },
+      })
+    : null;
+
+  if (lastCheckpoint && lastCheckpoint.entryId === latest.id && lastCheckpoint.entryHash === latest.entryHash) {
+    return null;
+  }
+
   const record: AuditAnchorRecord = {
     anchoredAt: new Date().toISOString(),
     entryId: latest.id,
@@ -171,11 +196,23 @@ export async function anchorLatestAuditEntry(
     await fs.appendFile(anchorFile, `${JSON.stringify(record)}\n`, { encoding: "utf8", flag: "a" });
   }
 
+  if (checkpointModel) {
+    await checkpointModel.create({
+      data: {
+        anchorCount: (lastCheckpoint?.anchorCount ?? 0) + 1,
+        entryId: record.entryId,
+        entryHash: record.entryHash,
+        anchoredAt: new Date(record.anchoredAt),
+      },
+    });
+  }
+
   const anchorUrl = options.anchorUrl ?? process.env.AUDIT_ANCHOR_URL?.trim();
   if (anchorUrl) {
+    let deliveryError: string | null = null;
     try {
       const { safePinnedFetch } = await import("@/lib/security/url-guard");
-      await safePinnedFetch(
+      const res = await safePinnedFetch(
         anchorUrl,
         {
           method: "POST",
@@ -185,8 +222,39 @@ export async function anchorLatestAuditEntry(
         },
         { allowPrivateNetwork: process.env.ALLOW_LOCAL_WEBHOOKS === "true" },
       );
-    } catch {
-      // External collector unavailability should not crash the scheduler
+      if (!res.ok) {
+        deliveryError = `HTTP ${res.status}`;
+      }
+    } catch (err) {
+      deliveryError = err instanceof Error ? err.message : String(err);
+    }
+
+    if (deliveryError) {
+      consecutiveAnchorFailures += 1;
+      const { log } = await import("@/lib/logger");
+      log("error", "External audit anchor delivery failed", {
+        anchorUrl,
+        entryId: record.entryId,
+        consecutiveFailures: consecutiveAnchorFailures,
+        error: deliveryError,
+      });
+      if (consecutiveAnchorFailures >= 3) {
+        try {
+          const { dispatchAlert } = await import("@/lib/governance/alerts");
+          await dispatchAlert(db, {
+            eventType: "AUDIT_ANCHOR_FAILURE",
+            title: "External Audit Anchor Delivery Failing",
+            message: `Audit anchor delivery to ${anchorUrl} has failed ${consecutiveAnchorFailures} consecutive times (${deliveryError}).`,
+            severity: "CRITICAL",
+            entityType: "AUDIT_LOG",
+            entityId: record.entryId,
+          });
+        } catch {
+          // Do not crash scheduler if alert dispatch fails
+        }
+      }
+    } else {
+      consecutiveAnchorFailures = 0;
     }
   }
 
@@ -204,11 +272,13 @@ export async function verifyAuditLogChain(
     ? new Date(process.env.AUDIT_CHECKPOINT_AT)
     : undefined,
   anchorFilePath: string | undefined = process.env.AUDIT_ANCHOR_FILE?.trim(),
+  anchorUrl: string | undefined = process.env.AUDIT_ANCHOR_URL?.trim(),
 ): Promise<{
   valid: boolean;
   checked: number;
   brokenEntryId?: string;
   anchorMismatch?: boolean;
+  reason?: string;
 }> {
   let previousChainedHash: string | null = null;
   let checked = 0;
@@ -268,14 +338,50 @@ export async function verifyAuditLogChain(
     skip += entries.length;
   }
 
+  const checkpointModel = (db as unknown as {
+    auditAnchorCheckpoint?: {
+      findFirst: (args: unknown) => Promise<{ anchorCount: number; entryId: string; entryHash: string } | null>;
+    };
+  }).auditAnchorCheckpoint;
+  const lastCheckpoint = checkpointModel
+    ? await checkpointModel.findFirst({
+        orderBy: { anchorCount: "desc" },
+        select: { anchorCount: true, entryId: true, entryHash: true },
+      })
+    : null;
+
   if (anchorFilePath) {
     try {
       const raw = await fs.readFile(anchorFilePath, "utf8");
+      const records: AuditAnchorRecord[] = [];
       for (const line of raw.split("\n")) {
         const trimmed = line.trim();
         if (!trimmed) continue;
         const anchor = JSON.parse(trimmed) as AuditAnchorRecord;
         if (!anchor.entryId || !anchor.entryHash) continue;
+        records.push(anchor);
+      }
+
+      if (lastCheckpoint && lastCheckpoint.anchorCount > 0) {
+        if (records.length === 0) {
+          return {
+            valid: false,
+            checked,
+            anchorMismatch: true,
+            reason: "Audit anchor file is empty after anchoring has started.",
+          };
+        }
+        if (records.length < lastCheckpoint.anchorCount) {
+          return {
+            valid: false,
+            checked,
+            anchorMismatch: true,
+            reason: `Audit anchor file has ${records.length} record(s), fewer than the ${lastCheckpoint.anchorCount} recorded anchor(s).`,
+          };
+        }
+      }
+
+      for (const anchor of records) {
         if (validCheckpoint && anchor.createdAt) {
           const anchorTime = new Date(anchor.createdAt).getTime();
           if (!Number.isNaN(anchorTime) && anchorTime < validCheckpoint.getTime()) {
@@ -289,13 +395,73 @@ export async function verifyAuditLogChain(
             checked,
             brokenEntryId: anchor.entryId,
             anchorMismatch: true,
+            reason: "Audit anchor file hash mismatch against stored audit log.",
           };
         }
       }
     } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
-        return { valid: false, checked, anchorMismatch: true };
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+        if (lastCheckpoint && lastCheckpoint.anchorCount > 0) {
+          return {
+            valid: false,
+            checked,
+            anchorMismatch: true,
+            reason: "Audit anchor file is missing after anchoring has started.",
+          };
+        }
+      } else {
+        return {
+          valid: false,
+          checked,
+          anchorMismatch: true,
+          reason: "Unable to read or parse audit anchor file.",
+        };
       }
+    }
+  }
+
+  if (anchorUrl) {
+    try {
+      const { safePinnedFetch } = await import("@/lib/security/url-guard");
+      const res = await safePinnedFetch(
+        anchorUrl,
+        { method: "GET", timeoutMs: 5000 },
+        { allowPrivateNetwork: process.env.ALLOW_LOCAL_WEBHOOKS === "true" },
+      );
+      if (res.ok && res.text) {
+        const parsed = JSON.parse(res.text) as
+          | AuditAnchorRecord
+          | AuditAnchorRecord[]
+          | { anchors?: AuditAnchorRecord[] };
+        const remoteRecords = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray((parsed as { anchors?: AuditAnchorRecord[] }).anchors)
+          ? (parsed as { anchors: AuditAnchorRecord[] }).anchors
+          : (parsed as AuditAnchorRecord).entryId
+          ? [parsed as AuditAnchorRecord]
+          : [];
+        for (const anchor of remoteRecords) {
+          if (!anchor.entryId || !anchor.entryHash) continue;
+          if (validCheckpoint && anchor.createdAt) {
+            const anchorTime = new Date(anchor.createdAt).getTime();
+            if (!Number.isNaN(anchorTime) && anchorTime < validCheckpoint.getTime()) {
+              continue;
+            }
+          }
+          const storedHash = observedHashes.get(anchor.entryId);
+          if (!storedHash || storedHash !== anchor.entryHash) {
+            return {
+              valid: false,
+              checked,
+              brokenEntryId: anchor.entryId,
+              anchorMismatch: true,
+              reason: "External anchor collector hash mismatch against stored audit log.",
+            };
+          }
+        }
+      }
+    } catch {
+      // Collector may not support GET read-back; do not fail verification on read-back unavailability.
     }
   }
 
