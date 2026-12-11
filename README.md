@@ -39,9 +39,11 @@ No local Node.js or PostgreSQL installation is required.
    cp .env.example .env
    ```
    Edit `.env` and replace all `CHANGE_ME_*` placeholders:
-   - `POSTGRES_PASSWORD`: strong database password
-   - `DATABASE_URL`: update the password portion to match `POSTGRES_PASSWORD`
+   - `POSTGRES_PASSWORD`: strong database owner password (used only by `db` and the one-shot `migrate` service)
+   - `APP_DB_PASSWORD`: distinct strong password for the least-privilege `aegisx_app` runtime role
+   - `DATABASE_URL`: update the password portion to match `APP_DB_PASSWORD` (for non-Compose runs)
    - `SESSION_SECRET`: at least 32 random characters (for example `openssl rand -hex 32`)
+   - `ENCRYPTION_KEY`: separate 32+ random character key for stored TOTP secrets, AI API keys, and alert webhooks
    - `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD`: initial administrator credentials
    - `SEED_DEMO_DATA`: defaults to `false` for a clean production start. Set to `true` to load the fictional demo dataset (12 AI assets across 3 business units and 2 countries, 20 risks, 10 incidents, 2 AAEF appraisal cycles, and SGD ROI data).
 
@@ -64,7 +66,8 @@ No local Node.js or PostgreSQL installation is required.
 - **Stack**: Next.js (App Router), TypeScript, Tailwind CSS, Recharts, and PostgreSQL 16 via Prisma ORM.
 - **Services**:
   - `db`: `postgres:16-alpine` with `pg_isready` health check and named volume `postgres_data`. The PostgreSQL port is not published to the host by default.
-  - `app`: Multi-stage Dockerfile running as non-root user `nextjs` (`UID 1001`), waiting for `db` health check, automatically applying Prisma migrations (`prisma migrate deploy`), seeding reference configuration, and mounting named volume `evidence_uploads` at `/app/uploads`.
+  - `migrate`: one-shot service that waits for `db` health check, runs Prisma migrations (`prisma migrate deploy`), seeds reference configuration, and updates the `aegisx_app` role password before exiting.
+  - `app`: Multi-stage Dockerfile running as non-root user `nextjs` (`UID 1001`), starting only after `migrate` completes successfully. It connects exclusively as `aegisx_app`, receives no owner or superuser credentials, and mounts named volume `evidence_uploads` at `/app/uploads`.
   - `adminer` (optional): database inspection UI enabled only when requested via `docker compose --profile tools up -d` on port `8080`.
 - **Production Secret Guard**: In production mode (`NODE_ENV=production`), `docker-entrypoint.sh` refuses to start if `SESSION_SECRET` or `INITIAL_ADMIN_PASSWORD` are unset or still contain placeholder values.
 
@@ -138,12 +141,19 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 
 ### Audit Log Tamper Protection & External Anchoring
 
-Migrations run as the database owner (`MIGRATION_DATABASE_URL`), whilst the application runtime connects as the non-owner, non-superuser `aegisx_app` role (`DATABASE_URL`). On `"AuditLogEntry"`, `aegisx_app` holds `SELECT` and `INSERT` privileges only—it cannot `UPDATE`, `DELETE`, `TRUNCATE`, `ALTER`, or disable `trg_audit_log_immutable`.
+Migrations run in the one-shot `migrate` service using the database owner (`MIGRATION_DATABASE_URL`), whilst the `app` runtime container connects exclusively as the non-owner, non-superuser `aegisx_app` role (`DATABASE_URL`) and receives no owner credentials. On `"AuditLogEntry"`, `aegisx_app` holds `SELECT` and `INSERT` privileges only—it cannot `UPDATE`, `DELETE`, `TRUNCATE`, `ALTER`, or disable `trg_audit_log_immutable`. At production start-up, AegisX verifies `current_user`, `rolsuper`, and `AuditLogEntry` ownership and refuses to start if connected as a superuser or table owner (unless `ALLOW_OWNER_DB_CONNECTION=true` is set for local evaluation).
 
-The governance scheduler also periodically writes the latest audit entry ID and SHA-256 hash to `AUDIT_ANCHOR_FILE` and optionally `AUDIT_ANCHOR_URL`, and `verifyAuditLogChain` checks the database against those anchors.
+The governance scheduler also anchors the latest audit entry ID and SHA-256 hash on start-up and periodically (`AUDIT_ANCHOR_INTERVAL_MINUTES`, default `15`) to `AUDIT_ANCHOR_FILE` and optionally `AUDIT_ANCHOR_URL`, and `verifyAuditLogChain` checks the database against those anchors.
 
-- **What this protects against:** Compromising the application runtime or its database role cannot rewrite historical audit rows, disable the immutability trigger, or silently re-chain the log without failing external anchor verification (when `AUDIT_ANCHOR_URL` ships anchors to a separate host/collector or `AUDIT_ANCHOR_FILE` is mounted append-only/shipped off-host).
-- **What this does not protect against:** Anyone holding database owner/superuser credentials (`POSTGRES_USER`) or root access on the host can still alter database tables or local files. For full off-host immutability, configure `AUDIT_ANCHOR_URL` to an external append-only log collector.
+- **What this protects against:** Compromising the application runtime or its `aegisx_app` database role cannot alter historical audit rows, disable `trg_audit_log_immutable`, or silently rewrite the log.
+- **What this does not protect against:** Anyone holding database owner or superuser credentials (`POSTGRES_USER`), or root access on the host, can still alter database tables or local files. For off-host tamper evidence, configure `AUDIT_ANCHOR_URL` to an external append-only log collector.
+
+### Upgrading from an Earlier Version
+
+If you are upgrading an existing installation from commit `04789b8` or earlier:
+1. Set `ENCRYPTION_KEY` in `.env` to a dedicated 32+ character random value (for example `openssl rand -hex 32`). Existing secrets encrypted under `SESSION_SECRET` continue to decrypt via the `SESSION_SECRET` fallback until re-encrypted with `prisma/reencrypt-secrets.cjs`.
+2. Set `APP_DB_PASSWORD` in `.env` to a strong password distinct from `POSTGRES_PASSWORD` (the derived `${POSTGRES_PASSWORD}_app` fallback has been removed).
+3. Run `docker compose up -d --build` so the `migrate` service updates `aegisx_app` and applies new migrations before `app` starts.
 
 ### Encryption Key Requirement & Upgrade Behaviour
 

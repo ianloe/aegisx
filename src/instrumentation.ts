@@ -11,6 +11,9 @@ export async function register() {
           "TRUST_PROXY=true is required in production for per-client rate limiting. Set ALLOW_NO_TRUSTED_PROXY=true only for local evaluation.",
         );
       }
+      const { prisma } = await import("@/lib/prisma");
+      const { assertNonOwnerDatabaseConnection } = await import("@/lib/security/db-guard");
+      await assertNonOwnerDatabaseConnection(prisma);
     }
     const { startGovernanceScheduler } = await import("@/lib/governance/scheduler");
     startGovernanceScheduler();
