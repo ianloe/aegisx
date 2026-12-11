@@ -170,7 +170,21 @@ To rotate `ENCRYPTION_KEY` (or migrate off `SESSION_SECRET`):
 
 ---
 
-## 5. Replacing Placeholder Framework Content
+## 5. Security Architecture & Hardening
+
+AegisX is engineered with defence-in-depth controls for enterprise governance deployments:
+
+- **Least-Privilege Database Isolation:** Migrations, seeding, and role setup run in a dedicated one-shot `migrate` service (`MIGRATION_DATABASE_URL`). The running `app` container receives no owner or superuser credentials and connects exclusively as `aegisx_app` with a distinct `APP_DB_PASSWORD`. At production start-up, `src/instrumentation.ts` verifies `current_user`, `rolsuper`, and `AuditLogEntry` ownership and refuses to start if connected as a superuser or table owner.
+- **Tamper-Evident Audit Log & External Anchoring:** All state-changing actions append to a SHA-256 hash-chained `AuditLogEntry` table protected by a PostgreSQL immutability trigger (`trg_audit_log_immutable`) and `SELECT`/`INSERT`-only privileges for `aegisx_app`. The scheduler anchors the latest entry ID and hash at start-up and every `AUDIT_ANCHOR_INTERVAL_MINUTES` (default `15`) to `AUDIT_ANCHOR_FILE` and optionally an off-host `AUDIT_ANCHOR_URL` (with `AuditAnchorCheckpoint` count verification, delivery-failure alerting, and optional `GET` read-back).
+- **Authentication, MFA & Brute-Force Protection:** Signed HTTP-only session cookies (`SESSION_SECRET` ≥ 32 characters), optional WebAuthn passkeys and TOTP MFA with step-replay protection, OIDC/SSO readiness, and `TRUST_PROXY` client IP validation. Sign-in rate limiting uses atomic reservation (`reserveRateLimit` / `releaseRateLimit`) so successful logins from shared NAT addresses are not penalised, whilst per-account brute-force attempts trigger progressive escalating cooldowns (`60s` → `180s` → `300s`), audit entries, and `LOGIN_LOCKOUT` alerts.
+- **Secrets Encryption & Key Rotation:** Stored TOTP secrets, AI provider API keys, and alert webhooks are encrypted at rest with AES-256-GCM using `ENCRYPTION_KEY` (required and validated at start-up in production), with zero-downtime key rotation via `ENCRYPTION_KEY_PREVIOUS` and `prisma/reencrypt-secrets.cjs`.
+- **Browser, CSRF & Upload Hardening:** Per-request cryptographic CSP nonces (`script-src 'self' 'nonce-...' 'strict-dynamic'`, `object-src 'none'`, `frame-ancestors 'none'`), `Origin` and `Sec-Fetch-Site` enforcement on state-changing `/api/*` routes, and a streamed 16 MB upload cap on `/api/evidence` returning `413`/`400` without buffering unbounded payloads.
+- **SSRF & Outbound Fetch Protection:** Outbound webhook, AI provider, and anchor requests use `safePinnedFetch`, which pins DNS resolution to prevent DNS rebinding, disables redirects, caps response sizes (default 2 MB), and blocks cloud metadata endpoints (`169.254.169.254`, `fd00:ec2::254`), private/loopback IPv4, reserved IPv6 (`::/128`, `100::/64`, `2001:db8::/32`), and embedded IPv4 in IPv6 forms (NAT64 `64:ff9b::/96`, 6to4 `2002::/16`, Teredo `2001::/32`, ISATAP, and IPv4-mapped/compatible addresses).
+- **RBAC, Asset Governance & CI Verification:** Six-role RBAC with owner/business-unit scoping, mandatory Accountable Owner on asset creation and editing, configured asset-type enforcement, separation of duties on stage-gate and AAEF sign-offs, and scoped Bearer telemetry keys. Continuous integration enforces ESLint, 76 Vitest unit and security tests against PostgreSQL 16, production dependency auditing (`npm audit`), `gitleaks` secret scanning, and executable file-mode checks.
+
+---
+
+## 6. Replacing Placeholder Framework Content
 
 Where official wording from `github.com/ianloe/FRAME` and `github.com/ianloe/AAEF` was not supplied in the specification, configuration records are labelled `[PLACEHOLDER]`:
 - `prisma/seed-data/frame-criteria.json`: 15 criteria and 0 to 4 maturity rubrics.
@@ -181,9 +195,9 @@ All scoring rubrics, profile rules, risk appetite thresholds, and framework cros
 
 ---
 
-## 6. Testing
+## 7. Testing
 
-Run the unit test suite (Vitest) covering FRAME scoring, AAEF trajectory and profile assignment, risk appetite evaluation, ROI/NPV/Value-at-Risk calculations, CSV round-tripping, and A4 PDF Board Pack generation:
+Run the unit and security test suite (Vitest, 17 test files / 76 tests) covering FRAME scoring, AAEF trajectory and profile assignment, risk appetite evaluation, ROI/NPV/Value-at-Risk calculations, CSV round-tripping, A4 PDF Board Pack generation, database privilege guards, audit anchoring, rate limiting, upload limits, and SSRF protections:
 ```bash
 npm test
 ```
