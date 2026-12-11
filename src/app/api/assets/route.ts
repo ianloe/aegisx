@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
 import { canAccessAssetForRead } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
+import { getAssetTypes, normalizeAssetTypeCode } from "@/lib/governance/asset-types";
 
 export async function GET(request: Request) {
   const auth = await requireApiSession("assets:read");
@@ -94,6 +95,14 @@ export async function POST(request: Request) {
   }
 
   const data = parsed.data;
+  const normalizedAssetType = normalizeAssetTypeCode(data.assetType);
+  const configuredTypes = await getAssetTypes();
+  if (!normalizedAssetType || !configuredTypes.some((t) => t.code === normalizedAssetType)) {
+    return NextResponse.json(
+      { error: `Invalid assetType "${data.assetType}". Choose one of the configured AI asset types.` },
+      { status: 400 },
+    );
+  }
   if (auth.session.role === "ASSET_OWNER") {
     if (!auth.session.businessUnitId || data.businessUnitId !== auth.session.businessUnitId) {
       return NextResponse.json(
@@ -134,7 +143,7 @@ export async function POST(request: Request) {
         assetCode,
         name: data.name.trim(),
         description: data.description.trim(),
-        assetType: data.assetType,
+        assetType: normalizedAssetType,
         businessUnitId: data.businessUnitId,
         country: data.country.trim(),
         ownerId: effectiveOwnerId,

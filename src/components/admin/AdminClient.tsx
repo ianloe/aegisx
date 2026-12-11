@@ -84,6 +84,7 @@ interface SimpleAssetRow {
   id: string;
   assetCode: string;
   name: string;
+  assetType?: string;
 }
 
 interface SsoStatusInfo {
@@ -129,6 +130,7 @@ export function AdminClient({
   ssoConfig,
   initialAiConfig,
   initialAssetTypes,
+  unlistedAssetTypeAssets = [],
   canEdit,
 }: {
   initialConfigs: ConfigRow[];
@@ -143,6 +145,7 @@ export function AdminClient({
   ssoConfig: SsoStatusInfo;
   initialAiConfig: MaskedAiConfigProp;
   initialAssetTypes: AssetTypeRow[];
+  unlistedAssetTypeAssets?: SimpleAssetRow[];
   canEdit: boolean;
 }) {
   const [tab, setTab] = useState<"params" | "business-units" | "asset-types" | "frame" | "aaef" | "users" | "integrations" | "ai-insights">("params");
@@ -601,6 +604,28 @@ export function AdminClient({
               </table>
             </CardContent>
           </Card>
+
+          {unlistedAssetTypeAssets.length > 0 && (
+            <Card className="border-amber-300 dark:border-amber-800">
+              <CardHeader>
+                <CardTitle>Assets with Unlisted Types ({unlistedAssetTypeAssets.length})</CardTitle>
+                <CardDescription>
+                  These existing AI assets use an asset type not in the configured list. Their data is preserved; you may edit them or add the type above.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="text-xs space-y-1.5">
+                {unlistedAssetTypeAssets.map((a) => (
+                  <div key={a.id} className="flex items-center justify-between border-b border-border last:border-0 pb-1">
+                    <span>
+                      <span className="font-mono font-medium mr-2">{a.assetCode}</span>
+                      {a.name}
+                    </span>
+                    <Badge variant="warning">{a.assetType}</Badge>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
         </div>
       )}
 
@@ -751,6 +776,28 @@ export function AdminClient({
               </table>
             </CardContent>
           </Card>
+
+          {unlistedAssetTypeAssets.length > 0 && (
+            <Card className="border-amber-300 dark:border-amber-800">
+              <CardHeader>
+                <CardTitle>Assets with Unlisted Types ({unlistedAssetTypeAssets.length})</CardTitle>
+                <CardDescription>
+                  These existing AI assets use an asset type not in the configured list. Their data is preserved; you may edit them or add the type above.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="text-xs space-y-1.5">
+                {unlistedAssetTypeAssets.map((a) => (
+                  <div key={a.id} className="flex items-center justify-between border-b border-border last:border-0 pb-1">
+                    <span>
+                      <span className="font-mono font-medium mr-2">{a.assetCode}</span>
+                      {a.name}
+                    </span>
+                    <Badge variant="warning">{a.assetType}</Badge>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
         </div>
       )}
 
@@ -1003,6 +1050,28 @@ export function AdminClient({
               </table>
             </CardContent>
           </Card>
+
+          {unlistedAssetTypeAssets.length > 0 && (
+            <Card className="border-amber-300 dark:border-amber-800">
+              <CardHeader>
+                <CardTitle>Assets with Unlisted Types ({unlistedAssetTypeAssets.length})</CardTitle>
+                <CardDescription>
+                  These existing AI assets use an asset type not in the configured list. Their data is preserved; you may edit them or add the type above.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="text-xs space-y-1.5">
+                {unlistedAssetTypeAssets.map((a) => (
+                  <div key={a.id} className="flex items-center justify-between border-b border-border last:border-0 pb-1">
+                    <span>
+                      <span className="font-mono font-medium mr-2">{a.assetCode}</span>
+                      {a.name}
+                    </span>
+                    <Badge variant="warning">{a.assetType}</Badge>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
         </div>
       )}
 

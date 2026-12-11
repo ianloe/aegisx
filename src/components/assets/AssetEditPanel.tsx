@@ -127,6 +127,10 @@ function AssetEditForm({
     e.preventDefault();
     setError(null);
 
+    if (!form.ownerId) {
+      setError("An Accountable Owner is required.");
+      return;
+    }
     if (form.ownerId && form.overseerId && form.ownerId === form.overseerId) {
       setError("The Accountable Owner and Human Overseer must be distinct individuals.");
       return;
@@ -282,11 +286,12 @@ function AssetEditForm({
                 <div>
                   <label className="text-xs font-medium block mb-1">Accountable Owner</label>
                   <Select
+                    required
                     disabled={!canEditRestrictedFields}
                     value={form.ownerId}
                     onChange={(e) => setForm({ ...form, ownerId: e.target.value })}
                   >
-                    <option value="">Unassigned</option>
+                    {!form.ownerId && <option value="">Select owner...</option>}
                     {users.map((u) => (
                       <option key={u.id} value={u.id}>
                         {u.name}

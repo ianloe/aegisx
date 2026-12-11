@@ -45,20 +45,34 @@ export async function GET() {
   const auth = await requireApiSession("assets:read");
   if (auth.error) return auth.error;
 
-  const [assetTypes, usageCounts] = await Promise.all([
+  const [assetTypes, usageCounts, allAssets] = await Promise.all([
     getAssetTypes(),
     prisma.aIAsset.groupBy({
       by: ["assetType"],
       _count: { _all: true },
     }),
+    prisma.aIAsset.findMany({
+      select: { id: true, assetCode: true, name: true, assetType: true },
+      orderBy: { assetCode: "asc" },
+    }),
   ]);
 
-  const countMap = new Map(usageCounts.map((u) => [u.assetType, u._count._all]));
+  const countMap = new Map<string, number>();
+  for (const u of usageCounts) {
+    const norm = normalizeAssetTypeCode(u.assetType);
+    countMap.set(norm, (countMap.get(norm) ?? 0) + u._count._all);
+  }
+  const configuredCodes = new Set(assetTypes.map((t) => t.code));
+  const unlistedAssets = allAssets.filter(
+    (a) => !configuredCodes.has(normalizeAssetTypeCode(a.assetType)),
+  );
+
   return NextResponse.json({
     assetTypes: assetTypes.map((t) => ({
       ...t,
       assetCount: countMap.get(t.code) ?? 0,
     })),
+    unlistedAssets,
   });
 }
 
@@ -131,7 +145,13 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: "Asset type code is required." }, { status: 400 });
   }
 
-  const inUseCount = await prisma.aIAsset.count({ where: { assetType: code } });
+  const usageCounts = await prisma.aIAsset.groupBy({
+    by: ["assetType"],
+    _count: { _all: true },
+  });
+  const inUseCount = usageCounts.reduce((sum, u) => {
+    return normalizeAssetTypeCode(u.assetType) === code ? sum + u._count._all : sum;
+  }, 0);
   if (inUseCount > 0) {
     return NextResponse.json(
       { error: `Cannot remove "${code}" because ${inUseCount} AI asset(s) use it.` },

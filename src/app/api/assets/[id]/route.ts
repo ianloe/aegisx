@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { requireApiSession } from "@/lib/auth/session";
 import { canAccessAssetForRead, canAccessAssetForWrite } from "@/lib/rbac";
 import { writeAuditLog } from "@/lib/audit";
+import { getAssetTypes, normalizeAssetTypeCode } from "@/lib/governance/asset-types";
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requireApiSession("assets:read");
@@ -119,13 +120,37 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     );
   }
 
-  const effectiveOwnerId = data.ownerId !== undefined ? data.ownerId : before.ownerId;
-  const effectiveOverseerId = data.overseerId !== undefined ? data.overseerId : before.overseerId;
-  if (effectiveOwnerId && effectiveOverseerId && effectiveOwnerId === effectiveOverseerId) {
+  const effectiveOwnerId =
+    data.ownerId !== undefined ? data.ownerId?.trim() || null : before.ownerId;
+  if (!effectiveOwnerId) {
+    return NextResponse.json(
+      { error: "An Accountable Owner (ownerId) is required and cannot be cleared." },
+      { status: 400 },
+    );
+  }
+  const effectiveOverseerId =
+    data.overseerId !== undefined ? data.overseerId?.trim() || null : before.overseerId;
+  if (effectiveOverseerId && effectiveOwnerId === effectiveOverseerId) {
     return NextResponse.json(
       { error: "The Accountable Owner and Human Overseer must be distinct individuals." },
       { status: 400 },
     );
+  }
+
+  let nextAssetType = before.assetType;
+  if (data.assetType !== undefined) {
+    const normalizedRequested = normalizeAssetTypeCode(data.assetType);
+    const normalizedBefore = normalizeAssetTypeCode(before.assetType);
+    if (normalizedRequested !== normalizedBefore) {
+      const configuredTypes = await getAssetTypes();
+      if (!normalizedRequested || !configuredTypes.some((t) => t.code === normalizedRequested)) {
+        return NextResponse.json(
+          { error: `Invalid assetType "${data.assetType}". Choose one of the configured AI asset types.` },
+          { status: 400 },
+        );
+      }
+      nextAssetType = normalizedRequested;
+    }
   }
 
   const effectiveSourcingType = data.sourcingType ?? before.sourcingType;
@@ -141,6 +166,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       where: { id },
       data: {
         ...data,
+        assetType: nextAssetType,
+        ownerId: effectiveOwnerId,
+        overseerId: effectiveOverseerId,
         ...(data.name !== undefined ? { name: data.name.trim() } : {}),
         ...(data.description !== undefined ? { description: data.description.trim() } : {}),
         ...(data.country !== undefined ? { country: data.country.trim() } : {}),

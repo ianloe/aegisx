@@ -5,7 +5,7 @@ import { requirePageSession } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/rbac";
 import { getSsoConfig } from "@/lib/auth/sso";
 import { AI_PROVIDER_CONFIG_KEY, AiProviderConfig, maskAiConfig } from "@/lib/ai/provider-client";
-import { ASSET_TYPES_CONFIG_KEY, getAssetTypes } from "@/lib/governance/asset-types";
+import { ASSET_TYPES_CONFIG_KEY, getAssetTypes, normalizeAssetTypeCode } from "@/lib/governance/asset-types";
 import { maskSecretValue } from "@/lib/security/url-guard";
 import { decryptSecret } from "@/lib/security/secret-crypto";
 import { AdminClient } from "@/components/admin/AdminClient";
@@ -46,14 +46,22 @@ export default async function AdminPage() {
         orderBy: { createdAt: "desc" },
       }),
       prisma.aIAsset.findMany({
-        select: { id: true, assetCode: true, name: true },
+        select: { id: true, assetCode: true, name: true, assetType: true },
         orderBy: { assetCode: "asc" },
       }),
       getAssetTypes(),
       prisma.aIAsset.groupBy({ by: ["assetType"], _count: { _all: true } }),
     ]);
 
-  const assetTypeCountMap = new Map(assetTypeUsage.map((u) => [u.assetType, u._count._all]));
+  const assetTypeCountMap = new Map<string, number>();
+  for (const u of assetTypeUsage) {
+    const norm = normalizeAssetTypeCode(u.assetType);
+    assetTypeCountMap.set(norm, (assetTypeCountMap.get(norm) ?? 0) + u._count._all);
+  }
+  const configuredAssetTypeCodes = new Set(assetTypes.map((t) => t.code));
+  const unlistedAssetTypeAssets = assets.filter(
+    (a) => !configuredAssetTypeCodes.has(normalizeAssetTypeCode(a.assetType)),
+  );
   const initialAssetTypes = assetTypes.map((t) => ({
     ...t,
     assetCount: assetTypeCountMap.get(t.code) ?? 0,
@@ -90,6 +98,7 @@ export default async function AdminPage() {
           .map((c) => ({ ...c, valueJson: c.valueJson as Record<string, unknown> }))}
         initialAiConfig={initialAiConfig}
         initialAssetTypes={initialAssetTypes}
+        unlistedAssetTypeAssets={unlistedAssetTypeAssets}
         initialCriteria={criteria.map((c) => ({ ...c, rubricJson: c.rubricJson as Record<string, string> }))}
         initialProfiles={profiles.map((p) => ({
           ...p,
