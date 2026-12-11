@@ -182,4 +182,75 @@ describe("Task 1: Login & Passkey Rate Limits", () => {
     // Long bucket (10m old in 15m window) must still be active and block
     expect(reserveRateLimit(longKey, 1, 15 * 60 * 1000, now).allowed).toBe(false);
   }, 15000);
+
+  it("allows 20 successful sign-ins from one NAT IP and enforces 150-parallel cap with escalating lock and audit", async () => {
+    const natIp = `198.51.100.${Math.floor(Math.random() * 200) + 1}`;
+    for (let i = 0; i < 20; i++) {
+      mockAuthenticateCredentials.mockResolvedValueOnce({
+        id: `u-nat-${i}`,
+        email: `nat-${i}@example.org`,
+        name: `NAT User ${i}`,
+        role: "ASSET_OWNER",
+        businessUnitId: "bu-1",
+      });
+      const okRes = await postLogin(
+        new Request("http://localhost/api/auth/login", {
+          method: "POST",
+          headers: { "x-real-ip": natIp },
+          body: JSON.stringify({ email: `nat-${i}@example.org`, password: "valid" }),
+        }),
+      );
+      expect(okRes.status).toBe(200);
+    }
+
+    // 150 parallel attempts against one account from distinct IPs must verify at most 25 passwords
+    mockAuthenticateCredentials.mockClear();
+    mockAuditCreate.mockClear();
+    const targetEmail = `target-${Date.now()}@example.org`;
+    mockAuthenticateCredentials.mockResolvedValue(null);
+
+    const parallelReqs: Promise<Response>[] = [];
+    for (let i = 0; i < 150; i++) {
+      parallelReqs.push(
+        postLogin(
+          new Request("http://localhost/api/auth/login", {
+            method: "POST",
+            headers: { "x-real-ip": `172.16.${Math.floor(i / 250)}.${(i % 250) + 1}` },
+            body: JSON.stringify({ email: targetEmail, password: "wrong" }),
+          }),
+        ),
+      );
+    }
+    const parallelRes = await Promise.all(parallelReqs);
+    expect(mockAuthenticateCredentials).toHaveBeenCalledTimes(25);
+    expect(parallelRes.filter((r) => r.status === 429).length).toBe(125);
+    expect(mockAuditCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: "LOGIN_RATE_LIMITED",
+          entityId: targetEmail,
+        }),
+      }),
+    );
+
+    // Correct password is still refused with 429 and a short (<= 60s) escalating Retry-After
+    mockAuthenticateCredentials.mockResolvedValueOnce({
+      id: "u-target",
+      email: targetEmail,
+      name: "Target",
+      role: "ASSET_OWNER",
+      businessUnitId: "bu-1",
+    });
+    const refused = await postLogin(
+      new Request("http://localhost/api/auth/login", {
+        method: "POST",
+        headers: { "x-real-ip": "172.17.0.1" },
+        body: JSON.stringify({ email: targetEmail, password: "correct-password" }),
+      }),
+    );
+    expect(refused.status).toBe(429);
+    const retryAfter = Number(refused.headers.get("Retry-After") || "0");
+    expect(retryAfter).toBeGreaterThan(0);
+    expect(retryAfter).toBeLessThanOrEqual(60);
+  }, 15000);
 });

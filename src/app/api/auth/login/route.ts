@@ -4,7 +4,14 @@ import { z } from "zod";
 import { authProvider } from "@/lib/auth/provider";
 import { setSessionCookie } from "@/lib/auth/session";
 import { verifyTotpCodeWithStep } from "@/lib/auth/mfa";
-import { checkRateLimit, getClientIp, releaseRateLimit, reserveRateLimit } from "@/lib/auth/rate-limit";
+import {
+  checkRateLimit,
+  getClientIp,
+  peekEscalatingLock,
+  releaseRateLimit,
+  reserveRateLimit,
+  triggerEscalatingLock,
+} from "@/lib/auth/rate-limit";
 import { decryptSecret } from "@/lib/security/secret-crypto";
 import { prisma } from "@/lib/prisma";
 import { writeAuditLog } from "@/lib/audit";
@@ -26,11 +33,11 @@ export async function POST(request: Request) {
   try {
     const ip = getClientIp(request);
     if (ip) {
-      const rate = checkRateLimit(`login:${ip}`, 10, 5 * 60 * 1000);
-      if (!rate.allowed) {
+      const floodRate = checkRateLimit(`login-flood:${ip}`, 60, 5 * 60 * 1000);
+      if (!floodRate.allowed) {
         return NextResponse.json(
-          { error: `Too many sign-in attempts. Try again in ${rate.retryAfterSeconds}s.` },
-          { status: 429, headers: { "Retry-After": String(rate.retryAfterSeconds) } },
+          { error: `Too many sign-in requests. Try again in ${floodRate.retryAfterSeconds}s.` },
+          { status: 429, headers: { "Retry-After": String(floodRate.retryAfterSeconds) } },
         );
       }
     }
@@ -120,12 +127,34 @@ export async function POST(request: Request) {
 
     const normalizedEmail = parsed.data.email.trim().toLowerCase();
     const emailIpKey = ip ? `login-fail:${normalizedEmail}:${ip}` : null;
+    const ipFailKey = ip ? `login-ip-fail:${ip}` : null;
     const emailKey = `login-fail:${normalizedEmail}`;
+
+    const existingAccountLock = peekEscalatingLock(emailKey);
+    if (existingAccountLock.locked) {
+      return NextResponse.json(
+        { error: `Too many failed sign-in attempts for this account. Try again in ${existingAccountLock.retryAfterSeconds}s.` },
+        { status: 429, headers: { "Retry-After": String(existingAccountLock.retryAfterSeconds) } },
+      );
+    }
+
+    let ipFailToken: number | null = null;
+    if (ipFailKey) {
+      const ipFailRes = reserveRateLimit(ipFailKey, 10, 5 * 60 * 1000);
+      if (!ipFailRes.allowed) {
+        return NextResponse.json(
+          { error: `Too many failed sign-in attempts from your address. Try again in ${ipFailRes.retryAfterSeconds}s.` },
+          { status: 429, headers: { "Retry-After": String(ipFailRes.retryAfterSeconds) } },
+        );
+      }
+      ipFailToken = ipFailRes.reservationToken;
+    }
 
     let emailIpToken: number | null = null;
     if (emailIpKey) {
       const emailIpRes = reserveRateLimit(emailIpKey, 10, 15 * 60 * 1000);
       if (!emailIpRes.allowed) {
+        if (ipFailKey) releaseRateLimit(ipFailKey, ipFailToken);
         return NextResponse.json(
           { error: `Too many failed sign-in attempts for this account from your address. Try again in ${emailIpRes.retryAfterSeconds}s.` },
           { status: 429, headers: { "Retry-After": String(emailIpRes.retryAfterSeconds) } },
@@ -134,12 +163,37 @@ export async function POST(request: Request) {
       emailIpToken = emailIpRes.reservationToken;
     }
 
-    const emailRes = reserveRateLimit(emailKey, 25, 15 * 60 * 1000);
+    const emailRes = reserveRateLimit(emailKey, 25, 5 * 60 * 1000);
     if (!emailRes.allowed) {
       if (emailIpKey) releaseRateLimit(emailIpKey, emailIpToken);
+      if (ipFailKey) releaseRateLimit(ipFailKey, ipFailToken);
+      const lock = triggerEscalatingLock(emailKey, [60_000, 180_000, 300_000]);
+      if (lock.newlyTriggered) {
+        await writeAuditLog(prisma, {
+          actorId: null,
+          actorEmail: normalizedEmail,
+          action: "LOGIN_RATE_LIMITED",
+          entityType: "USER",
+          entityId: normalizedEmail,
+          afterState: { strikes: lock.strikes, retryAfterSeconds: lock.retryAfterSeconds },
+        }).catch(() => {});
+        try {
+          const { dispatchAlert } = await import("@/lib/governance/alerts");
+          await dispatchAlert(prisma, {
+            eventType: "LOGIN_LOCKOUT",
+            title: "Account Sign-In Rate Limit Reached",
+            message: `Repeated failed sign-in attempts triggered a ${lock.retryAfterSeconds}s cooldown for ${normalizedEmail} (strike ${lock.strikes}).`,
+            severity: "WARNING",
+            entityType: "USER",
+            entityId: normalizedEmail,
+          });
+        } catch {
+          // Do not fail rate-limit response if alert rule lookup fails
+        }
+      }
       return NextResponse.json(
-        { error: `Too many failed sign-in attempts for this account. Try again in ${emailRes.retryAfterSeconds}s.` },
-        { status: 429, headers: { "Retry-After": String(emailRes.retryAfterSeconds) } },
+        { error: `Too many failed sign-in attempts for this account. Try again in ${lock.retryAfterSeconds}s.` },
+        { status: 429, headers: { "Retry-After": String(lock.retryAfterSeconds) } },
       );
     }
 
@@ -150,6 +204,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
     }
 
+    if (ipFailKey) releaseRateLimit(ipFailKey, ipFailToken);
     if (emailIpKey) releaseRateLimit(emailIpKey, emailIpToken);
     releaseRateLimit(emailKey, emailRes.reservationToken);
 

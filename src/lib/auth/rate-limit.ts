@@ -4,7 +4,61 @@ interface Bucket {
 }
 
 const buckets = new Map<string, Bucket>();
+const lockouts = new Map<string, { lockedUntil: number; strikes: number; lastStrikeAt: number }>();
 const MAX_BUCKETS = 10_000;
+
+/**
+ * Checks if a key is currently in an escalating lockout window.
+ */
+export function peekEscalatingLock(
+  key: string,
+  nowMs = Date.now(),
+): { locked: boolean; retryAfterSeconds: number; strikes: number } {
+  const entry = lockouts.get(key);
+  if (!entry) return { locked: false, retryAfterSeconds: 0, strikes: 0 };
+  if (entry.lockedUntil > nowMs) {
+    return {
+      locked: true,
+      retryAfterSeconds: Math.max(1, Math.ceil((entry.lockedUntil - nowMs) / 1000)),
+      strikes: entry.strikes,
+    };
+  }
+  return { locked: false, retryAfterSeconds: 0, strikes: entry.strikes };
+}
+
+/**
+ * Applies a short, escalating lockout (default: 60s -> 180s -> 300s) instead of
+ * a single long hard lock, returning the Retry-After duration in seconds.
+ */
+export function triggerEscalatingLock(
+  key: string,
+  durationsMs: number[] = [60_000, 180_000, 300_000],
+  nowMs = Date.now(),
+): { retryAfterSeconds: number; strikes: number; newlyTriggered: boolean } {
+  const existing = lockouts.get(key);
+  if (existing && existing.lockedUntil > nowMs) {
+    return {
+      retryAfterSeconds: Math.max(1, Math.ceil((existing.lockedUntil - nowMs) / 1000)),
+      strikes: existing.strikes,
+      newlyTriggered: false,
+    };
+  }
+  // Reset strike count if no strike occurred in the last 30 minutes
+  const strikes =
+    existing && nowMs - existing.lastStrikeAt < 30 * 60 * 1000 ? existing.strikes + 1 : 1;
+  const idx = Math.min(strikes - 1, durationsMs.length - 1);
+  const duration = durationsMs[idx] ?? 60_000;
+  lockouts.set(key, {
+    lockedUntil: nowMs + duration,
+    strikes,
+    lastStrikeAt: nowMs,
+  });
+  return {
+    retryAfterSeconds: Math.max(1, Math.ceil(duration / 1000)),
+    strikes,
+    newlyTriggered: true,
+  };
+}
 
 function pruneExpiredBuckets(nowMs: number): void {
   for (const [k, b] of buckets) {
