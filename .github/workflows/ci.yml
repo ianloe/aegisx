@@ -37,6 +37,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
 
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -63,12 +65,37 @@ jobs:
         run: npm run build
 
       - name: Run dependency vulnerability audit
-        run: npm audit --omit=dev --audit-level=high || true
-
-      - name: Scan repository for accidental secrets
         run: |
-          if grep -rnE --exclude-dir=node_modules --exclude-dir=.next --exclude-dir=.git --exclude="*.test.ts" \
-            '(AKIA[0-9A-Z]{16}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----|ghp_[A-Za-z0-9]{36})' .; then
-            echo "Potential hardcoded secret detected!"
-            exit 1
-          fi
+          node -e '
+            const { execSync } = require("child_process");
+            // Temporary allow-list for Prisma 6 toolchain advisories (see docs/prisma-7-upgrade.md).
+            // Expires: 2027-03-31
+            const ALLOW_UNTIL = "2027-03-31T23:59:59Z";
+            const ALLOWED = new Set(["prisma", "@prisma/config", "deepmerge-ts", "effect"]);
+            let out = "";
+            try {
+              out = execSync("npm audit --omit=dev --json", { encoding: "utf8" });
+            } catch (err) {
+              out = err.stdout || "";
+            }
+            const report = JSON.parse(out);
+            const expired = Date.now() > Date.parse(ALLOW_UNTIL);
+            const unapproved = [];
+            for (const [pkg, info] of Object.entries(report.vulnerabilities || {})) {
+              if (info.severity === "high" || info.severity === "critical") {
+                if (expired || !ALLOWED.has(pkg)) {
+                  unapproved.push(`${pkg} (${info.severity})`);
+                }
+              }
+            }
+            if (unapproved.length > 0) {
+              console.error(expired ? "Audit allow-list expired on " + ALLOW_UNTIL : "Unapproved high/critical advisories:", unapproved.join(", "));
+              process.exit(1);
+            }
+            console.log("Production dependency audit passed (only allow-listed Prisma toolchain items present until " + ALLOW_UNTIL + ").");
+          '
+
+      - name: Scan repository for secrets (gitleaks)
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
