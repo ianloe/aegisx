@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import { Geist, Geist_Mono } from "next/font/google";
 import { PwaRegister } from "@/components/pwa/PwaRegister";
 import "./globals.css";
@@ -35,7 +36,11 @@ export const viewport: Viewport = {
   themeColor: "#0072B2",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export const dynamic = "force-dynamic";
+
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  // Read x-nonce so Next.js opts into dynamic rendering and attaches the per-request CSP nonce to its scripts.
+  await headers();
   return (
     <html
       lang="en"
