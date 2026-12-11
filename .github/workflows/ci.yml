@@ -99,3 +99,12 @@ jobs:
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check for unexpected executable file modes
+        run: |
+          BAD=$(git ls-files --stage | awk '$1 == "100755" { $1=""; $2=""; $3=""; sub(/^   /, ""); print }' | grep -Ev '^(docker-entrypoint\.sh|scripts/[^/]+\.sh)$' || true)
+          if [ -n "$BAD" ]; then
+            echo "Unexpected executable mode (100755) on non-script files:"
+            echo "$BAD"
+            exit 1
+          fi
